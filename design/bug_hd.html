@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="uk">
+<meta charset="utf-8">
+<title>Жучок: 32, 64 і 128 пікселів</title>
+<style>
+body{margin:0;padding:12px;background:#f6f5f1;color:#2c2c2a;font:14px system-ui,sans-serif;display:flex;flex-wrap:wrap;gap:10px}
+figure{margin:0;background:#fff;border:1px solid #ddd;border-radius:8px;padding:6px;text-align:center}
+canvas{display:block;width:256px;height:256px;image-rendering:pixelated}
+</style>
+<body>
+<script>
+const DARK="#1f3d0c",OUT="#2f5410";
+function seg(x,y,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)));return Math.hypot(x-ax-t*dx,y-ay-t*dy)}
+const ell=(x,y,cx,cy,rx,ry)=>Math.hypot((x-cx)/rx,(y-cy)/ry);
+
+// Colour of the point (x, y) in a 0..1 square. The same drawing is sampled at every resolution.
+function colour(x,y,dither,shut){
+  const m=x<.5?x:1-x;                         // left and right halves mirror each other
+  for(const ex of[.385,.615]){                // eyes
+    const e=ell(x,y,ex,.53,.082,.098);
+    if(e<1){
+      if(shut)return Math.abs(y-.55-.6*(x-ex)*(x-ex))<.012?DARK:"#639922";
+      if(ell(x,y,ex+.022,.53,.022,.024)<1)return"#ffffff";
+      if(ell(x,y,ex+.008,.55,.048,.058)<1)return"#14260a";
+      return e>.82?OUT:y<.49?"#dfe9d2":"#ffffff";
+    }
+  }
+  const body=Math.pow(Math.abs(x-.5)/.31,2.8)+Math.pow(Math.abs(y-.57)/.275,2.8);
+  if(body<1){
+    const d=Math.hypot(x-.5,y-.69);
+    if(Math.abs(d-.055)<.012&&y>.695)return DARK;               // smile
+    if(ell(m,y,.27,.66,.045,.028)<1)return"#d98a6a";            // cheeks
+    if(body>.82)return OUT;
+    const light=(x-.5)*.9+(y-.57)*1.4+dither;
+    if(ell(x,y,.33,.385,.075,.035)<1)return"#c4e38c";           // shine
+    if(light<-.24)return"#97c459";
+    if(light<-.08)return"#7db033";
+    if(light<.2)return"#639922";
+    return"#4d7d19";
+  }
+  if(ell(m,y,.245,.135,.042,.042)<1)return ell(m,y,.232,.122,.014,.014)<1?"#c4e38c":"#639922";
+  if(ell(m,y,.245,.135,.056,.056)<1)return OUT;
+  if(seg(m,y,.41,.32,.33,.19)<.018||seg(m,y,.33,.19,.25,.14)<.018)return OUT;
+  for(const[ax,ay,bx,by,cx,cy]of[[.22,.64,.13,.68,.10,.78],[.26,.76,.18,.82,.17,.91],[.38,.82,.34,.86,.34,.92]])
+    if(seg(m,y,ax,ay,bx,by)<.024||seg(m,y,bx,by,cx,cy)<.024||ell(m,y,cx-.012,cy+.006,.04,.024)<1)return OUT;
+  if(ell(x,y,.5,.94,.36,.035)<1)return"#e4e2da";                // shadow on the floor
+  return null;
+}
+
+let tick=0;
+const all=[32,64,128].map(n=>{
+  const fig=document.createElement("figure"),c=document.createElement("canvas"),cap=document.createElement("figcaption");
+  c.width=c.height=n;cap.textContent=n+" × "+n;fig.append(c,cap);document.body.append(fig);
+  return[c.getContext("2d"),n];
+});
+function draw(){
+  const shut=tick%10==9,bob=(tick%4<2?0:1)/64;
+  for(const[g,n]of all){
+    g.clearRect(0,0,n,n);
+    for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+      const c=colour((i+.5)/n,(j+.5)/n+(j/n<.76?-bob:0),n>16?((i+j)%2?.018:-.018):0,shut);
+      if(c){g.fillStyle=c;g.fillRect(i,j,1,1)}
+    }
+  }
+  tick++;
+}
+draw();
+if(!matchMedia("(prefers-reduced-motion: reduce)").matches)setInterval(draw,300);
+</script>
+</html>
