@@ -30,7 +30,8 @@ def safe_fields(data):
     if isinstance(tool_input, dict) and "run_in_background" in tool_input:
         record["run_in_background"] = tool_input["run_in_background"]
     response = data.get("tool_response")
-    if isinstance(response, dict) and "status" in response:
+    # Only the subagent tool: other tools (MCP) may put free text into "status".
+    if data.get("tool_name") == "Agent" and isinstance(response, dict) and "status" in response:
         record["status"] = response["status"]
     return record
 
@@ -44,10 +45,15 @@ def choose(title, text, buttons, seconds):
     root.title(title)
     root.attributes("-topmost", True)
 
-    box = tk.Text(root, width=80, height=14, wrap="word")
-    box.insert("1.0", text)  # full text, scrollable: nothing is hidden before "Allow"
-    box.config(state="disabled")
-    box.pack(padx=10, pady=10)
+    frame = tk.Frame(root)
+    frame.pack(padx=10, pady=10)
+    box = tk.Text(frame, width=80, height=14, wrap="word")
+    box.insert("1.0", text)
+    bar = tk.Scrollbar(frame, command=box.yview)
+    box.pack(side="left")
+    bar.pack(side="right", fill="y")
+    hint = tk.Label(root, fg="red")
+    hint.pack()
 
     def pick(value):
         result["value"] = value
@@ -57,10 +63,30 @@ def choose(title, text, buttons, seconds):
     for label, value in buttons:
         b = tk.Button(root, text=label, state="disabled", command=lambda v=value: pick(v))
         b.pack(fill="x", padx=10, pady=2)
-        widgets.append(b)
+        widgets.append((b, value))
 
+    ready = {"time": False, "read": False}
+
+    def refresh():
+        for b, value in widgets:
+            # "Allow" also needs the text scrolled to its end: nothing unseen gets approved.
+            ok = ready["time"] and (ready["read"] or value != "allow")
+            b.config(state="normal" if ok else "disabled")
+
+    def on_scroll(first, last):
+        bar.set(first, last)
+        if float(last) >= 0.999 and box.winfo_ismapped():
+            ready["read"] = True
+        hint.config(text="" if ready["read"] else "Прокрутіть текст до кінця, щоб дозволити")
+        refresh()
+
+    def wake():
+        ready["time"] = True
+        on_scroll(*box.yview())
+
+    box.config(state="disabled", yscrollcommand=on_scroll)
     # Buttons wake up after a second, so a click already in flight cannot approve anything.
-    root.after(1000, lambda: [b.config(state="normal") for b in widgets])
+    root.after(1000, wake)
     root.after(int(seconds * 1000), root.destroy)
     root.mainloop()
     return result["value"]
@@ -118,7 +144,7 @@ def main():
         output = answer_permission(data)
     else:
         return
-    log({"hook_event_name": event, "tool_name": tool, "answered_from_window": output is not None})
+    log({"hook_event_name": event, "tool_name": tool, "window_returned_decision": output is not None})
     if output is not None:
         sys.stdout.write(json.dumps(output))  # ASCII escapes: safe in any console encoding
 
