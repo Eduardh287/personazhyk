@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="uk">
+<meta charset="utf-8">
+<title>Жучок: усі сцени</title>
+<style>
+body{margin:0;padding:12px;background:#f6f5f1;color:#2c2c2a;font:14px system-ui,sans-serif}
+h2{font-size:16px;margin:14px 0 6px}
+div{display:flex;flex-wrap:wrap;gap:8px}
+figure{margin:0;background:#fff;border:1px solid #ddd;border-radius:8px;padding:4px;text-align:center}
+canvas{display:block}
+</style>
+<body>
+<script>
+const base=["................","...A........A...","....A......A....",".....A....A.....","....DDDDDDDD....","...DGGGGGGGGD...","..DGLLGGGGGGGD..","..DGWWGGGGWWGD..","..DGWKGGGGKWGD..","..DGGGGGGGGGGD..","..DGGGKGGKGGGD..","..DGGGGKKGGGGD..","...DDDDDDDDDD..."];
+const legs=["..D..D....D..D..",".D...D....D...D."];
+const col={A:"#3B6D11",D:"#3B6D11",G:"#639922",L:"#97C459",W:"#FFFFFF",K:"#173404"};
+const P=6;let g,f=0;
+function r(i,j,w,h,c){g.fillStyle=c;g.fillRect((i+6)*P,(j+8)*P,w*P,h*P)}
+function bug(shut,noLegs){
+  (noLegs?base:base.concat(legs)).forEach((s,j)=>[...s].forEach((ch,i)=>{
+    if(shut&&(j==7||j==8)&&(ch=="W"||ch=="K"))ch=j==8?"K":"G";
+    if(col[ch])r(i,j,1,1,col[ch])}))}
+function bits(rows,i,j,c){rows.forEach((s,y)=>[...s].forEach((b,x)=>{if(b=="1")r(i+x,j+y,1,1,c)}))}
+const Q=["111","001","011","010","000","010"];
+function zzz(){if(f%4>0)bits(["111","010","111"],15,-3,"#888780");if(f%4>1)bits(["111","010","111"],18,-7,"#888780")}
+function paw(i,j){r(i,j,4,3,"#3B6D11");r(i+1,j+1,2,1,"#97C459")}
+function sign(text,i,j,w){r(i,j,w,5,"#854F0B");r(i+.5,j+.5,w-1,4,"#FAEEDA");g.fillStyle="#412402";g.font="bold 14px system-ui";g.textAlign="center";g.fillText(text,(i+6+w/2)*P,(j+8+3.3)*P)}
+function sofa(){r(-4,3,24,12,"#993556");r(-3,4,22,9,"#D4537E")}
+function sofaFront(){r(-5,9,4,9,"#993556");r(17,9,4,9,"#993556");r(-4,15,24,4,"#72243E")}
+function popcorn(){r(14,10,7,5,"#E24B4A");r(15,10,1,5,"#fff");r(18,10,1,5,"#fff");[[14,9],[16,9],[18,9],[20,9],[15,8],[17,8],[19,8]].forEach(p=>r(p[0],p[1],1,1,"#EF9F27"))}
+function desk(ask){
+  r(0,1,16,13,"#444441");r(1,2,14,10,"#5F5E5A");r(7,13,2,5,"#444441");r(4,18,8,1,"#444441");
+  bug(false,true);
+  r(4,9,8,3,"#888780");r(7,10,2,1,f%2?"#9FE1CB":"#5DCAA5");r(3,12,10,1,"#B4B2A9");
+  r(1,11+(ask?0:f%2),2,2,"#97C459");r(13,11+(ask?0:1-f%2),2,2,"#97C459");
+  r(-4,13,24,2,"#BA7517");r(-3,15,2,6,"#854F0B");r(17,15,2,6,"#854F0B");
+  if(ask&&f%4<3)bits(Q,16,-6,"#EF9F27")}
+function phones(){r(3,3,10,1,"#7F77DD");r(2,4,1,2,"#7F77DD");r(13,4,1,2,"#7F77DD");r(1,6,2,4,"#534AB7");r(13,6,2,4,"#534AB7")}
+
+const groups=[
+["Основні",[
+["чекає: спить",()=>{r(-3,0,22,14,"#854F0B");r(-2,1,20,12,"#BA7517");r(0,3,16,7,"#F1EFE8");bug(true,true);const u=f%4<2?0:1;r(-3,11-u,22,6+u,"#7F77DD");r(-3,11-u,22,1,"#CECBF6");r(-3,17,22,2,"#854F0B");r(-3,19,2,2,"#633806");r(17,19,2,2,"#633806");zzz()}],
+["працює",()=>desk(false)],
+["питає",()=>desk(true)]]],
+["Ви граєте",[
+["у навушниках",()=>{bug(f%8==7);phones()}],
+["з геймпадом",()=>{bug(false);r(3,10,10,4,"#444441");r(2,12,2,3,"#444441");r(12,12,2,3,"#444441");r(5,11,1,2,"#B4B2A9");r(4,11.5,3,1,"#B4B2A9");r(10,11,1,1,f%2?"#E24B4A":"#A32D2D");r(11,12,1,1,f%2?"#185FA5":"#378ADD");paw(0,11);paw(12,11)}],
+["уболіває",()=>{const u=f%2;bug(false);r(16,1-u,1,12,"#854F0B");r(17,1-u,4+u,4,"#E24B4A");paw(14,9-u);if(u)bits(["101","010","101"],-4,0,"#EF9F27")}],
+["«перерва?» (2 год)",()=>{bug(false);sign("перерва?",1,11,14);paw(-2,11);paw(14,11)}],
+["Claude чекає: визирає",()=>{g.save();const x=f%8<6?10:13;g.translate(x*P,0);bug(false);g.restore();r(18,-8,4,30,"#B4B2A9");sign("?",8,9,6)}]]],
+["Ви дивитесь",[
+["їсть і дивиться",()=>{bug(false);popcorn();paw(f%4<2?11:9,f%4<2?11:10)}],
+["диванчик і плед",()=>{sofa();bug(false,true);r(0,11,16,6,"#1D9E75");for(let i=1;i<16;i+=4)r(i,11,2,6,"#5DCAA5");sofaFront()}],
+["3D-окуляри",()=>{bug(false);r(3,7,4,3,"#E24B4A");r(9,7,4,3,"#378ADD");r(7,7,2,1,"#2C2C2A");r(2,7,1,1,"#2C2C2A");r(13,7,1,1,"#2C2C2A");popcorn()}],
+["засинає",()=>{sofa();bug(f%12>3,true);sofaFront();if(f%12>3)zzz()}],
+["ховає очі",()=>{bug(false);const s=Math.floor(f/3)%3;if(s==0){paw(0,10);paw(12,10)}else{paw(3,7);paw(9+(s==2?2:0),7+(s==2?2:0))}}]]]];
+
+const cells=[];
+for(const[title,list]of groups){
+  const h=document.createElement("h2");h.textContent=title;
+  const box=document.createElement("div");
+  for(const[name,draw]of list){
+    const fig=document.createElement("figure"),c=document.createElement("canvas"),cap=document.createElement("figcaption");
+    c.width=28*P;c.height=30*P;cap.textContent=name;fig.append(c,cap);box.append(fig);
+    cells.push([c.getContext("2d"),draw]);
+  }
+  document.body.append(h,box);
+}
+function frame(){for(const[ctx,draw]of cells){g=ctx;g.clearRect(0,0,28*P,30*P);draw()}f++}
+frame();
+if(!matchMedia("(prefers-reduced-motion: reduce)").matches)setInterval(frame,400);
+</script>
+</html>
