@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="uk">
+<meta charset="utf-8">
+<title>Жучок 128×128: усі сцени</title>
+<style>
+body{margin:0;padding:12px;background:#f6f5f1;color:#2c2c2a;font:14px system-ui,sans-serif}
+h2{font-size:16px;margin:12px 0 6px}
+div{display:flex;flex-wrap:wrap;gap:8px}
+figure{margin:0;background:#fff;border:1px solid #ddd;border-radius:8px;padding:4px;text-align:center}
+canvas{display:block;width:256px;height:256px;image-rendering:pixelated}
+</style>
+<body>
+<script>
+const DARK="#1f3d0c",OUT="#2f5410",WOOD="#b9771c",WOODD="#7a4a0c",GREY="#6b6a66",INK="#33322f";
+let g,tick=0;
+const px=(x,y,c)=>{g.fillStyle=c;g.fillRect(x,y,1,1)};
+
+/* crisp shapes: every pixel is decided by a test, so nothing gets blurred */
+function box(x,y,w,h,fill,line=INK,rad=4){
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+    const dx=Math.max(rad-i-.5,i+.5-(w-rad),0),dy=Math.max(rad-j-.5,j+.5-(h-rad),0),d=Math.hypot(dx,dy);
+    if(d>rad)continue;
+    const edge=line&&(i<2||j<2||i>=w-2||j>=h-2||d>rad-2);
+    px(x+i,y+j,edge?line:fill);
+  }
+}
+function oval(cx,cy,rx,ry,fill,line){
+  for(let y=Math.floor(cy-ry);y<=cy+ry;y++)for(let x=Math.floor(cx-rx);x<=cx+rx;x++){
+    const d=Math.hypot((x+.5-cx)/rx,(y+.5-cy)/ry);
+    if(d<=1)px(x,y,line&&d>1-2/Math.min(rx,ry)?line:fill);
+  }
+}
+function seg(x,y,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(x-ax-t*dx,y-ay-t*dy)}
+function line(ax,ay,bx,by,w,c){
+  for(let y=Math.floor(Math.min(ay,by)-w);y<=Math.max(ay,by)+w;y++)
+    for(let x=Math.floor(Math.min(ax,bx)-w);x<=Math.max(ax,bx)+w;x++)
+      if(seg(x+.5,y+.5,ax,ay,bx,by)<=w/2)px(x,y,c);
+}
+
+/* the bug itself, described in a 0..1 square */
+const ell=(x,y,cx,cy,rx,ry)=>Math.hypot((x-cx)/rx,(y-cy)/ry);
+function colour(x,y,dither,shut,legs){
+  const m=x<.5?x:1-x;
+  for(const ex of[.385,.615]){
+    const e=ell(x,y,ex,.53,.082,.098);
+    if(e<1){
+      if(shut){if(Math.abs(y-.55-.6*(x-ex)*(x-ex))<.012)return DARK;continue}
+      if(ell(x,y,ex+.022,.53,.022,.024)<1)return"#ffffff";
+      if(ell(x,y,ex+.008,.55,.048,.058)<1)return"#14260a";
+      return e>.82?OUT:y<.49?"#dfe9d2":"#ffffff";
+    }
+  }
+  const body=Math.pow(Math.abs(x-.5)/.31,2.8)+Math.pow(Math.abs(y-.57)/.275,2.8);
+  if(body<1){
+    if(Math.abs(Math.hypot(x-.5,y-.69)-.055)<.012&&y>.695)return DARK;
+    if(ell(m,y,.27,.66,.045,.028)<1)return"#d98a6a";
+    if(body>.82)return OUT;
+    const light=(x-.5)*.9+(y-.57)*1.4+dither;
+    if(ell(x,y,.33,.385,.075,.035)<1)return"#c4e38c";
+    return light<-.24?"#97c459":light<-.08?"#7db033":light<.2?"#639922":"#4d7d19";
+  }
+  if(ell(m,y,.245,.135,.042,.042)<1)return ell(m,y,.232,.122,.014,.014)<1?"#c4e38c":"#639922";
+  if(ell(m,y,.245,.135,.056,.056)<1)return OUT;
+  if(seg(m,y,.41,.32,.33,.19)<.018||seg(m,y,.33,.19,.25,.14)<.018)return OUT;
+  if(legs)for(const[ax,ay,bx,by,cx,cy]of[[.22,.64,.13,.68,.10,.78],[.26,.76,.18,.82,.17,.91],[.38,.82,.34,.86,.34,.92]])
+    if(seg(m,y,ax,ay,bx,by)<.024||seg(m,y,bx,by,cx,cy)<.024||ell(m,y,cx-.012,cy+.006,.04,.024)<1)return OUT;
+  return null;
+}
+/* 88 px bug; x=20, y=24 puts the eyes at (54,71) and (74,71) */
+function bug({shut=false,legs=true,x=20,y=24}={}){
+  const n=88,bob=tick%4<2?0:1;
+  for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+    const c=colour((i+.5)/n,(j+.5)/n,(i+j)%2?.018:-.018,shut,legs);
+    if(c)px(x+i,y+j-(legs?bob:0),c);
+  }
+}
+const paw=(x,y,rx=9,ry=7)=>{oval(x,y,rx,ry,"#639922",OUT);oval(x-2,y-2,rx/3,ry/3,"#97c459")};
+const shadow=()=>oval(64,109,32,3,"#e4e2da");
+
+/* 5x7 letters, only the ones the signs need */
+const FONT={"п":"11111 10001 10001 10001 10001 10001 10001","е":"00000 01110 10001 11111 10000 10001 01110",
+"р":"00000 11110 10001 10001 11110 10000 10000","в":"00000 11110 10001 11110 10001 10001 11110",
+"а":"00000 01110 00001 01111 10001 10011 01101","?":"01110 10001 00001 00110 00100 00000 00100",
+"z":"00000 11111 00010 00100 01000 10000 11111"};
+function text(s,x,y,c,k=1){[...s].forEach((ch,n)=>(FONT[ch]||"").split(" ").forEach((row,j)=>[...row].forEach((b,i)=>{
+  if(b=="1"){g.fillStyle=c;g.fillRect(x+(n*6+i)*k,y+j*k,k,k)}})))}
+const zzz=()=>{if(tick%6>1)text("z",96,36,"#888780",2);if(tick%6>3)text("z",108,18,"#888780",3)};
+const question=()=>{if(tick%4<3)text("?",100,10,"#e8890c",4)};
+
+function desk(ask){
+  box(26,38,76,72,"#55544f",INK,14);
+  bug({legs:false});
+  box(42,82,44,25,"#a9a79f",INK,4);oval(64,94,4,4,tick%2?"#9fe1cb":"#5dcaa5");
+  box(38,105,52,5,"#c9c7bf",INK,2);
+  paw(34,103+(ask?0:tick%2*2));paw(94,103+(ask?0:2-tick%2*2));
+  box(4,108,120,9,WOOD,WOODD,2);box(10,116,7,12,WOOD,WOODD,1);box(111,116,7,12,WOOD,WOODD,1);
+  if(ask)question();
+}
+const sofaBack=()=>{box(14,40,100,68,"#d4537e","#72243e",18);box(22,48,84,56,"#e2739a",null,12)};
+const sofaFront=()=>{box(4,76,24,42,"#a93b63","#4b1528",10);box(100,76,24,42,"#a93b63","#4b1528",10);box(20,108,88,14,"#8a2f52","#4b1528",4)};
+function popcorn(){
+  for(const[x,y]of[[94,86],[101,83],[109,85],[116,87],[98,89],[106,90],[113,91]])oval(x,y,5,5,"#fac775","#ba7517");
+  box(90,91,30,26,"#e24b4a","#791f1f",3);
+  for(const x of[96,104,112])box(x,93,4,22,"#ffffff",null,0);
+}
+function sign(x,y,w,h){box(x,y,w,h,"#faeeda",WOODD,3)}
+
+const groups=[
+["Основні",[
+["чекає: спить",()=>{
+  box(14,26,100,76,WOOD,WOODD,16);box(24,48,80,46,"#f1efe8","#b4b2a9",18);
+  bug({shut:true,legs:false});
+  const u=tick%6<3?0:2;
+  box(10,88-u,108,28+u,"#7f77dd","#3c3489",6);box(12,90-u,104,7,"#cecbf6",null,2);
+  for(const[x,y]of[[24,103],[48,109],[76,102],[98,110]])oval(x,y,3,3,"#afa9ec");
+  box(6,112,116,9,WOOD,WOODD,2);box(10,120,8,7,WOODD,null,1);box(110,120,8,7,WOODD,null,1);
+  zzz()}],
+["працює",()=>desk(false)],
+["питає",()=>desk(true)]]],
+["Ви граєте",[
+["у навушниках",()=>{
+  shadow();bug({shut:tick%14==13});
+  for(let a=0;a<=60;a++){const t=Math.PI*(1+a/60);oval(64+Math.cos(t)*30,71+Math.sin(t)*27,2.5,2.5,"#7f77dd")}
+  box(29,60,12,26,"#534ab7","#26215c",6);box(87,60,12,26,"#534ab7","#26215c",6)}],
+["з геймпадом",()=>{
+  shadow();bug();
+  box(38,88,52,22,"#55544f",INK,10);
+  box(46,97,12,4,"#d3d1c7",null,0);box(50,93,4,12,"#d3d1c7",null,0);
+  oval(69,95,3,3,tick%2?"#ff6b6a":"#a32d2d");oval(75,101,3,3,tick%2?"#378add":"#85b7eb");
+  paw(38,103,8,9);paw(90,103,8,9)}],
+["уболіває",()=>{
+  const u=tick%2*4;shadow();bug();
+  box(104,30-u,5,70,WOODD,null,1);
+  box(108,30-u,19,15,"#e24b4a","#791f1f",2);
+  paw(103,86-u);
+  if(tick%2)for(const[x,y]of[[20,34],[12,52],[30,20]]){line(x-4,y,x+4,y,2,"#ef9f27");line(x,y-4,x,y+4,2,"#ef9f27")}}],
+["«перерва?» (2 год)",()=>{
+  shadow();bug();sign(30,88,68,24);text("перерва?",41,97,"#412402");
+  paw(29,100);paw(99,100)}],
+["Claude чекає: визирає",()=>{
+  bug({x:tick%8<6?50:62});
+  box(104,-4,28,136,"#b4b2a9","#888780",0);
+  sign(54,78,26,28);text("?",62,85,"#412402",2);paw(79,100,7,6)}]]],
+["Ви дивитесь",[
+["їсть і дивиться",()=>{
+  shadow();bug();popcorn();
+  const bite=tick%4>1;
+  if(bite){paw(70,86);oval(66,82,4,4,"#fac775","#ba7517")}else paw(94,94)}],
+["диванчик і плед",()=>{
+  sofaBack();bug({legs:false});
+  box(28,90,72,24,"#1d9e75","#085041",5);
+  for(let x=36;x<96;x+=16)box(x,92,7,20,"#5dcaa5",null,0);
+  sofaFront()}],
+["3D-окуляри",()=>{
+  shadow();bug();
+  line(35,66,44,68,3,INK);line(93,66,84,68,3,INK);line(60,68,68,68,3,INK);
+  box(42,61,21,19,"#e24b4a",INK,4);box(65,61,21,19,"#378add",INK,4);
+  popcorn()}],
+["засинає",()=>{
+  const asleep=tick%20>6;
+  sofaBack();bug({shut:asleep,legs:false,y:asleep?27:24});sofaFront();
+  if(asleep)zzz()}],
+["ховає очі",()=>{
+  shadow();bug();
+  const s=Math.floor(tick/4)%3;
+  if(s==0){paw(34,100);paw(94,100)}
+  else{paw(53,71,12,13);paw(75,s==2?86:71,12,13)}}]]]];
+
+const cells=[];
+for(const[title,list]of groups){
+  const h=document.createElement("h2");h.textContent=title;
+  const row=document.createElement("div");
+  for(const[name,draw]of list){
+    const fig=document.createElement("figure"),c=document.createElement("canvas"),cap=document.createElement("figcaption");
+    c.width=c.height=128;cap.textContent=name;fig.append(c,cap);row.append(fig);
+    cells.push([c.getContext("2d"),draw]);
+  }
+  document.body.append(h,row);
+}
+function frame(){for(const[ctx,draw]of cells){g=ctx;g.clearRect(0,0,128,128);draw()}tick++}
+/* start a few ticks in, so the first still frame already shows the question mark and the Z letters */
+tick=+(location.hash.slice(1)||10);
+frame();
+if(!matchMedia("(prefers-reduced-motion: reduce)").matches)setInterval(frame,350);
+</script>
+</html>
