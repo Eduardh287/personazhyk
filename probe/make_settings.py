@@ -17,7 +17,7 @@ EVENTS = {"SessionStart": 15, "SessionEnd": 15, "UserPromptSubmit": 15, "PostToo
 def settings():
     def handler(timeout):
         return {"type": "command", "command": sys.executable,
-                "args": ["-c", STARTER, str(HERE / "hook.py")], "timeout": timeout}
+                "args": ["-P", "-c", STARTER, str(HERE / "hook.py")], "timeout": timeout}
     return {"hooks": {event: [{"hooks": [handler(t)]}] for event, t in EVENTS.items()}}
 
 

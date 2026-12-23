@@ -75,7 +75,9 @@ def choose(title, text, buttons, seconds):
 
     def on_scroll(first, last):
         bar.set(first, last)
-        if float(last) >= 0.999 and box.winfo_ismapped():
+        # `last` can briefly read 1.0 before long lines are wrapped, so ask whether
+        # the final character is really on screen.
+        if box.winfo_ismapped() and box.dlineinfo("end-1c") is not None:
             ready["read"] = True
         hint.config(text="" if ready["read"] else "Прокрутіть текст до кінця, щоб дозволити")
         refresh()
