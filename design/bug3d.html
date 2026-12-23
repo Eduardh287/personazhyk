@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="uk">
+<meta charset="utf-8">
+<title>Жучок у 3D</title>
+<style>
+body{margin:0;padding:12px;background:#f6f5f1;color:#2c2c2a;font:14px system-ui,sans-serif;text-align:center}
+#stage{position:relative;width:min(560px,100%);margin:auto}
+canvas{display:block;width:100%;aspect-ratio:1;border:1px solid #ddd;border-radius:8px;cursor:grab;touch-action:none}
+#q{position:absolute;right:12%;top:4%;font:bold 72px system-ui;color:#e8890c}
+button{margin:3px;padding:6px 10px;border:1px solid #ccc;border-radius:8px;background:#fff;cursor:pointer}
+button[aria-pressed=true]{background:#639922;color:#fff;border-color:#2f5410}
+pre{white-space:pre-wrap;color:#a32d2d;text-align:left}
+</style>
+<body>
+<div id="stage"><canvas id="c" width="640" height="640"></canvas><div id="q" hidden>?</div></div>
+<p>Тягніть мишкою, щоб покрутити камеру.</p>
+<nav id="nav"></nav>
+<pre id="err"></pre>
+<script id="fs" type="x-shader/x-fragment">
+precision highp float;
+uniform vec2 uView;            // camera yaw, pitch
+uniform vec3 uBug;             // bug position
+uniform float uTurn,uLean,uShut,uBlanket,uHpTurn,uHpS,uTime;
+uniform vec3 uPawL,uPawR,uHp,uPop;
+uniform float uBed,uDesk,uSofa,uFlag,uSign,uPad,uPopOn,uHpOn,uPawOn;
+uniform sampler2D uText;
+
+mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
+float box(vec3 p,vec3 b,float r){vec3 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r;}
+float cap(vec3 p,vec3 a,vec3 b,float r){vec3 pa=p-a,ba=b-a;return length(pa-ba*clamp(dot(pa,ba)/dot(ba,ba),0.,1.))-r;}
+float ellip(vec3 p,vec3 r){float a=length(p/r),b=length(p/(r*r));return a*(a-1.)/b;}
+float cyl(vec3 p,float r,float h){vec2 d=abs(vec2(length(p.xz),p.y))-vec2(r,h);return min(max(d.x,d.y),0.)+length(max(d,0.));}
+void add(inout vec2 r,float d,float m){if(d<r.x)r=vec2(d,m);}
+
+vec3 local(vec3 p){vec3 q=p-uBug;q.xz=rot(-uTurn)*q.xz;q.xy+=vec2(0.,.5);q.xy=rot(uLean)*q.xy;q.xy-=vec2(0.,.5);return q;}
+const vec3 BODY=vec3(.62,.55,.56);
+
+vec2 map(vec3 p){
+  vec2 r=vec2(p.y+.001,0.);                                   // floor
+  vec3 q=local(p),m=vec3(abs(q.x),q.y,q.z);
+  add(r,ellip(q,BODY),1.);
+  if(uShut<.5)add(r,length(m-vec3(.22,.1,.44))-.17,2.);
+  add(r,min(cap(m,vec3(.17,.46,0.),vec3(.34,.78,.02),.035),cap(m,vec3(.34,.78,.02),vec3(.5,.88,.04),.035)),3.);
+  add(r,length(m-vec3(.5,.88,.04))-.09,4.);
+  for(int i=0;i<3;i++){
+    float z=.26-.26*float(i);
+    vec3 a=vec3(.45,-.28,z),b=vec3(.68,-.36,z*1.4),c=vec3(.72,-.56,z*1.5+.04);
+    add(r,min(cap(m,a,b,.05),cap(m,b,c,.05)),3.);
+  }
+  if(uPawOn>.5){
+    add(r,min(length(q-uPawL)-.13,cap(q,vec3(-.5,-.1,0.),uPawL,.055)),4.);
+    add(r,min(length(q-uPawR)-.13,cap(q,vec3(.5,-.1,0.),uPawR,.055)),4.);
+  }
+  if(uBlanket>-9.){
+    float shell=ellip(q,BODY+vec3(.1,.07,.1));
+    add(r,max(shell,q.y-uBlanket)*.8,9.);
+  }
+  if(uHpOn>.5){
+    vec3 h=p-uHp;h.xz=rot(-uHpTurn)*h.xz;h/=uHpS;
+    float band=max(length(vec2(length(h.xy)-.66,h.z))-.045,-h.y);
+    add(r,band*uHpS,10.);
+    add(r,box(vec3(abs(h.x)-.66,h.y,h.z),vec3(.09,.2,.16),.08)*uHpS,11.);
+  }
+  if(uSofa>.5){
+    add(r,box(p-vec3(0.,.3,0.),vec3(1.15,.22,.62),.12),7.);
+    add(r,box(p-vec3(0.,.55,.68),vec3(1.12,.37,.15),.14),7.);      // backrest, nearest to you
+    add(r,box(vec3(abs(p.x)-1.27,p.y-.52,p.z-.1),vec3(.2,.42,.74),.17),8.);
+    add(r,box(vec3(abs(p.x)-1.15,p.y-.04,abs(p.z-.1)-.6),vec3(.08,.08,.08),.02),5.);
+  }
+  if(uDesk>.5){
+    add(r,box(p-vec3(0.,.7,-1.45),vec3(1.55,.06,.55),.02),12.);
+    add(r,box(vec3(abs(p.x)-1.42,p.y-.33,abs(p.z+1.45)-.42),vec3(.07,.33,.07),.01),13.);
+    add(r,box(p-vec3(0.,.79,-1.3),vec3(.72,.03,.3),.02),14.);        // laptop
+    add(r,box(p-vec3(0.,1.33,-1.62),vec3(.8,.54,.035),.03),15.);
+    add(r,cyl(p-vec3(0.,.38,0.),.5,.07)-.02,5.);                    // chair
+    add(r,cyl(p-vec3(0.,.22,0.),.07,.18),6.);
+    vec3 s=p-vec3(0.,.07,0.);
+    add(r,min(cap(s,vec3(-.5,0.,-.28),vec3(.5,0.,.28),.055),cap(s,vec3(-.5,0.,.28),vec3(.5,0.,-.28),.055)),6.);
+    vec3 c=p-vec3(0.,.78,0.);c.xz=rot(-uTurn)*c.xz;
+    add(r,box(c-vec3(0.,-.02,-.66),vec3(.46,.33,.07),.1),5.);       // chair back turns with him
+    add(r,cap(c,vec3(0.,-.4,-.38),vec3(0.,-.2,-.66),.05),6.);
+  }
+  if(uBed>.5){
+    add(r,box(p-vec3(0.,.22,.1),vec3(1.05,.2,.95),.06),13.);
+    add(r,box(p-vec3(0.,.8,-.9),vec3(1.05,.7,.09),.2),12.);
+    add(r,box(p-vec3(0.,.85,-.62),vec3(.78,.34,.16),.16),16.);
+    float wave=.015*sin(uTime*2.);
+    add(r,box(p-vec3(0.,.6+wave,.42),vec3(1.02,.3,.66),.26),17.);
+    add(r,box(p-vec3(0.,.3,1.08),vec3(1.08,.28,.08),.06),12.);
+  }
+  if(uPopOn>.5){
+    vec3 s=p-uPop;
+    add(r,box(s,vec3(.18,.22,.18),.04),18.);
+    for(int i=0;i<5;i++){float a=float(i)*1.26;add(r,length(s-vec3(cos(a)*.1,.25+.02*sin(a*2.),sin(a)*.1))-.085,19.);}
+    add(r,length(s-vec3(0.,.3,0.))-.09,19.);
+  }
+  if(uFlag>.5){
+    float up=.07*sin(uTime*7.);
+    add(r,cap(p,vec3(.9,.7+up,0.),vec3(1.02,2.05+up,0.),.035),13.);
+    vec3 f=p-vec3(1.28,1.9+up,0.);f.z-=.06*sin(f.x*8.+uTime*8.);
+    add(r,box(f,vec3(.26,.17,.015),.01)*.7,20.);
+  }
+  if(uSign>.5)add(r,box(p-vec3(0.,1.02,.9),vec3(.62,.24,.035),.03),21.);
+  if(uPad>.5){
+    add(r,box(q-vec3(0.,-.1,.62),vec3(.34,.16,.07),.07),5.);
+  }
+  return r;
+}
+
+vec3 albedo(float m,vec3 p){
+  vec3 q=local(p);
+  vec3 green=vec3(.39,.60,.13),dark=vec3(.12,.24,.05);
+  if(m<.5)return vec3(.96,.955,.945);
+  if(m<1.5){
+    vec3 d=normalize(q/BODY);
+    if(d.z>.35){                                              // face
+      if(abs(length(q.xy-vec2(0.,-.06))-.13)<.022&&q.y<-.11)return dark;
+      if(length((q.xy-vec2(sign(q.x)*.4,-.07))*vec2(1.,1.6))<.1)return vec3(.85,.54,.42);
+      if(uShut>.5&&abs(q.y-.11+1.4*pow(abs(q.x)-.22,2.))<.022&&abs(abs(q.x)-.22)<.13)return dark;
+    }
+    if(d.z<-.1){                                              // shell on the back
+      if(abs(q.x)<.014&&q.y<.45)return dark;
+      if(length(vec2(abs(q.x)-.27,q.y-.2))<.1||length(vec2(abs(q.x)-.22,q.y+.2))<.085)return vec3(.25,.42,.08);
+    }
+    return mix(green,vec3(.55,.74,.27),smoothstep(.2,.55,q.y));
+  }
+  if(m<2.5){
+    vec3 e=normalize(q-vec3(sign(q.x)*.22,.1,.44));
+    if(length(e-normalize(vec3(.22*sign(q.x)*-.3+.25,.3,.92)))<.2)return vec3(1.6);
+    return dot(e,normalize(vec3(-.08*sign(q.x),-.05,1.)))>.87?vec3(.07,.13,.03):vec3(.98);
+  }
+  if(m<3.5)return vec3(.19,.33,.07);
+  if(m<4.5)return green;
+  if(m<5.5)return vec3(.3,.29,.28);
+  if(m<6.5)return vec3(.2,.2,.19);
+  if(m<7.5)return vec3(.83,.33,.49);
+  if(m<8.5)return vec3(.62,.21,.35);
+  if(m<9.5){return mod(floor((q.x+2.)*5.),2.)<1.?vec3(.11,.62,.46):vec3(.36,.79,.65);}
+  if(m<10.5)return vec3(.50,.47,.87);
+  if(m<11.5)return vec3(.33,.29,.72);
+  if(m<12.5)return vec3(.73,.46,.09);
+  if(m<13.5)return vec3(.48,.29,.05);
+  if(m<14.5)return vec3(.70,.69,.66);
+  if(m<15.5){                                                  // laptop screen with code
+    vec2 s=vec2(p.x,p.y-1.33);
+    if(p.z>-1.6&&abs(s.x)<.72&&abs(s.y)<.46){
+      float row=floor((s.y+.46)*9.+floor(uTime*3.)*step(.5,abs(uTurn)));
+      float start=-.66+.3*fract(row*.37),len=.3+.8*fract(row*.61);
+      if(fract((s.y+.46)*9.)<.5&&s.x>start&&s.x<start+len){
+        float k=mod(row,3.);return k<1.?vec3(.36,.79,.65):k<2.?vec3(.52,.72,.92):vec3(.94,.62,.15);
+      }
+      return vec3(.1,.1,.09);
+    }
+    return vec3(.25,.25,.24);
+  }
+  if(m<16.5)return vec3(.95,.94,.91);
+  if(m<17.5){return length(fract(p.xz*2.2)-.5)<.14?vec3(.69,.66,.93):vec3(.50,.47,.87);}
+  if(m<18.5)return mod(floor((p.x+p.z)*11.),2.)<1.?vec3(.89,.29,.29):vec3(1.);
+  if(m<19.5)return vec3(.98,.78,.46);
+  if(m<20.5)return vec3(.89,.29,.29);
+  vec2 uv=vec2((p.x+.62)/1.24,(1.26-p.y)/.48);                 // sign with text
+  if(p.z>.92&&abs(uv.x-.5)<.47&&abs(uv.y-.5)<.42)return texture2D(uText,uv).rgb;
+  return vec3(.48,.29,.05);
+}
+
+void main(){
+  vec2 uv=(gl_FragCoord.xy-320.)/640.;
+  vec3 look=vec3(0.,1.02,-.2);
+  vec3 ro=look+6.2*vec3(sin(uView.x)*cos(uView.y),sin(uView.y),cos(uView.x)*cos(uView.y));
+  vec3 f=normalize(look-ro),s=normalize(cross(f,vec3(0.,1.,0.))),u=cross(s,f);
+  vec3 rd=normalize(f*1.75+s*uv.x+u*uv.y);
+  float t=0.;vec2 h=vec2(1.,0.);bool hit=false;
+  for(int i=0;i<110;i++){h=map(ro+rd*t);if(h.x<.0015*t){hit=true;break;}t+=h.x*.9;if(t>14.)break;}
+  vec3 bg=vec3(.965,.96,.945),col=bg;
+  if(hit){
+    vec3 p=ro+rd*t,e=vec3(.002,0.,0.);
+    vec3 n=normalize(vec3(map(p+e.xyy).x-map(p-e.xyy).x,map(p+e.yxy).x-map(p-e.yxy).x,map(p+e.yyx).x-map(p-e.yyx).x));
+    vec3 l=normalize(vec3(-.45,.8,.55));
+    float shadow=1.,d=.03;
+    for(int i=0;i<28;i++){float m=map(p+l*d).x;shadow=min(shadow,8.*m/d);d+=clamp(m,.03,.25);if(shadow<.02||d>4.)break;}
+    shadow=clamp(shadow,0.,1.);
+    float ao=clamp(.45+.55*map(p+n*.14).x/.14,0.,1.);
+    vec3 a=albedo(h.y,p);
+    if(h.y<.5){col=bg*mix(.82,1.,shadow*ao);col=mix(col,bg,smoothstep(1.6,3.6,length(p.xz)));}
+    else{
+      float diff=max(dot(n,l),0.)*shadow;
+      col=a*(.56+.52*diff)*(.6+.4*ao);
+      float spec=pow(max(dot(reflect(-l,n),-rd),0.),24.)*shadow;
+      if(h.y<4.5)col+=spec*.3;
+      col+=.07*pow(1.-max(dot(n,-rd),0.),3.);
+    }
+  }
+  gl_FragColor=vec4(col,1.);
+}
+</script>
+<script>
+const canvas=document.getElementById("c"),err=document.getElementById("err");
+const gl=canvas.getContext("webgl",{preserveDrawingBuffer:true,antialias:true});
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))err.textContent=gl.getShaderInfoLog(s);return s}
+const prog=gl.createProgram();
+gl.attachShader(prog,shader(gl.VERTEX_SHADER,"attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}"));
+gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,document.getElementById("fs").textContent));
+gl.linkProgram(prog);gl.useProgram(prog);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+
+const label=document.createElement("canvas");label.width=512;label.height=192;
+const t2=label.getContext("2d");
+t2.fillStyle="#faeeda";t2.fillRect(0,0,512,192);t2.fillStyle="#412402";
+t2.font="bold 88px system-ui";t2.textAlign="center";t2.textBaseline="middle";t2.fillText("перерва?",256,100);
+gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,label);
+for(const p of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+
+const PI=Math.PI,mix=(a,b,k)=>a+(b-a)*k,ramp=(t,a,b)=>Math.min(1,Math.max(0,(t-a)/(b-a)));
+const mix3=(a,b,k)=>a.map((v,i)=>mix(v,b[i],k));
+const REST=[-1.27,1.04,.4],SMALL=.34;                       // headphones lying on the armrest
+const base=()=>({bug:[0,1.04,0],turn:PI,lean:0,shut:0,blanket:-10,hp:REST,hpS:SMALL,hpTurn:0,hpOn:0,
+  pawOn:0,pawL:[-.5,-.2,.3],pawR:[.5,-.2,.3],pop:[1.27,1.16,.1],popOn:0,
+  bed:0,desk:0,sofa:0,flag:0,sign:0,pad:0,ask:false});
+/* 6 s story: back to you for a while, then turns round and stays */
+const turning=t=>PI*(1-ramp(t%7,1.6,2.5));
+const phonesOnHead=(s)=>{s.hpOn=1;s.hpS=1;s.hp=[s.bug[0],s.bug[1]+.06,s.bug[2]];s.hpTurn=s.turn};
+/* while turning he takes the headphones off and puts them on the armrest */
+function takeOff(s,t){
+  const k=ramp(t%7,2.1,3.0);s.hpOn=1;
+  s.hp=mix3([s.bug[0],s.bug[1]+.06,s.bug[2]],REST,k);s.hp[1]+=Math.sin(k*PI)*.7;s.hpTurn=s.turn*(1-k);s.hpS=mix(1,SMALL,k);
+}
+
+const SCENES=[
+["чекає: спить",t=>{const s=base();s.bed=1;s.turn=0;s.shut=1;s.bug=[0,1.02+.015*Math.sin(t*2),-.2];return s}],
+["працює",t=>{const s=base();s.desk=1;s.bug=[0,.95,0];s.pawOn=1;const d=.06*Math.sin(t*14);
+  s.pawL=[-.58,-.1+d,.5];s.pawR=[.58,-.1-d,.5];return s}],
+["питає",t=>{const s=base();s.desk=1;s.bug=[0,.95,0];s.turn=turning(t);s.pawOn=1;
+  s.pawL=[-.58,-.2,.4];s.pawR=[.58,-.2,.4];s.ask=s.turn<.1;return s}],
+["гра: у навушниках",t=>{const s=base();s.sofa=1;s.bug=[0,1.08+.03*Math.abs(Math.sin(t*4)),0];phonesOnHead(s);return s}],
+["гра: з геймпадом",t=>{const s=base();s.sofa=1;s.bug=[0,1.08,0];phonesOnHead(s);s.pawOn=1;s.pad=1;
+  const d=.09*Math.sin(t*9);s.pawL=[-.82,.02+d,.3];s.pawR=[.82,.02-d,.3];return s}],
+["гра: уболіває",t=>{const s=base();s.sofa=1;const j=Math.abs(Math.sin(t*5));s.bug=[0,1.08+.2*j,0];
+  s.hpOn=1;s.hp=REST;s.flag=1;s.pawOn=1;s.pawL=[.85,.25+.2*j,0];s.pawR=[-.85,.2+.3*j,0];return s}],
+["гра: перерва?",t=>{const s=base();s.sofa=1;s.turn=turning(t);const k=ramp(t%7,1.6,2.5);
+  s.bug=[0,1.08+.3*k,0];takeOff(s,t);
+  if(t%7>2.6){s.sign=1;s.pawOn=1;s.pawL=[-.7,-.34,.86];s.pawR=[.7,-.34,.86]}return s}],
+["гра: питає",t=>{const s=base();s.sofa=1;s.turn=turning(t);const k=ramp(t%7,1.6,2.5);
+  s.bug=[0,1.08+.3*k,0];takeOff(s,t);s.ask=t%7>2.6;return s}],
+["фільм: їсть у пледі",t=>{const s=base();s.sofa=1;s.bug=[0,1.08,0];s.blanket=-.06;s.popOn=1;s.pawOn=1;
+  const k=ramp(Math.sin(t*2.2),-.3,.8);s.pawL=mix3([-.88,.1,-.1],[-.55,.22,.3],k);s.pawR=[.55,-.3,.3];
+  /* his back is to you, so his left paw is on your right, next to the popcorn */
+  return s}],
+["фільм: засинає",t=>{const s=base();s.sofa=1;const k=ramp(t%9,2,5);s.lean=.45*k;s.bug=[0,1.08-.08*k,0];
+  s.blanket=-.02;s.doze=k>.9;return s}],
+["фільм: ховається",t=>{const s=base();s.sofa=1;const c=t%7,k=ramp(c,2,2.6)-ramp(c,4.6,5.2);
+  s.bug=[0,1.08-.25*k,0];s.blanket=mix(-.06,.75,k);s.popOn=1;
+  if(k>.5){s.pawOn=1;s.pawL=[-.55,.5,-.3];s.pawR=[.55,.5,-.3]}return s}]];
+
+const U=n=>gl.getUniformLocation(prog,n),mark=document.getElementById("q");
+const F={turn:"uTurn",lean:"uLean",shut:"uShut",blanket:"uBlanket",hpTurn:"uHpTurn",hpS:"uHpS",bed:"uBed",desk:"uDesk",
+  sofa:"uSofa",flag:"uFlag",sign:"uSign",pad:"uPad",popOn:"uPopOn",hpOn:"uHpOn",pawOn:"uPawOn"};
+const V={bug:"uBug",pawL:"uPawL",pawR:"uPawR",hp:"uHp",pop:"uPop"};
+const hash=location.hash.slice(1).split(",").map(Number);
+let current=location.hash?hash[0]:2,start=performance.now(),view=[location.hash?hash[2]||0:0,.34],drag=null;
+const nav=document.getElementById("nav");
+SCENES.forEach(([name],i)=>{const b=document.createElement("button");b.textContent=name;
+  b.onclick=()=>{current=i;start=performance.now();press()};nav.append(b)});
+const press=()=>[...nav.children].forEach((b,i)=>b.setAttribute("aria-pressed",i==current));
+press();
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)};
+canvas.onpointerup=()=>drag=null;
+canvas.onpointermove=e=>{if(!drag)return;view[0]-=(e.clientX-drag[0])*.008;
+  view[1]=Math.min(1.1,Math.max(.05,view[1]+(e.clientY-drag[1])*.006));drag=[e.clientX,e.clientY]};
+function render(){
+  const t=location.hash?hash[1]:(performance.now()-start)/1000,s=SCENES[current][1](t);
+  for(const k in F)gl.uniform1f(U(F[k]),s[k]);
+  for(const k in V)gl.uniform3fv(U(V[k]),s[k]);
+  gl.uniform2fv(U("uView"),view);gl.uniform1f(U("uTime"),t);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  mark.hidden=!(s.ask||s.doze);mark.textContent=s.doze?"z Z":"?";
+  mark.style.color=s.doze?"#888780":"#e8890c";
+  if(current==0){mark.hidden=false;mark.textContent="z Z";mark.style.color="#888780"}
+  if(!location.hash)requestAnimationFrame(render);
+}
+render();
+</script>
+</html>

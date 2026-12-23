@@ -119,6 +119,11 @@ function phones(a){
   const w=Math.max(8,Math.round(12*s));
   box(35-w/2|0,60,w,26,"#534ab7","#26215c",4);box(93-w/2|0,60,w,26,"#534ab7","#26215c",4);
 }
+/* taken off and left on the armrest */
+function restingPhones(){
+  for(let k=0;k<=40;k++){const t=Math.PI*(1+k/40);oval(14+Math.cos(t)*9,70+Math.sin(t)*9,1.8,1.8,"#7f77dd")}
+  box(2,66,9,11,"#534ab7","#26215c",4);box(17,66,9,11,"#534ab7","#26215c",4);
+}
 function popcorn(x,y){
   for(const[i,j]of[[3,0],[10,-3],[17,-1],[22,1],[7,3],[14,2]])oval(x+i,y+j,5,5,"#fac775","#ba7517");
   box(x,y+4,26,22,"#e24b4a","#791f1f",3);
@@ -147,13 +152,13 @@ const groups=[
   const d=tick%2*2;box(18,64+d,18,12,"#55544f",INK,5);box(92,66-d,18,12,"#55544f",INK,5);
   paw(26,74+d,8,8);paw(102,76-d,8,8);sofa()}],
 ["уболіває",()=>{
-  const u=tick%2*5;onSofa(Math.PI,{y:24-u});phones(Math.PI);
-  box(106,28-u,5,62,WOODD,null,1);box(110,28-u,17,15,"#e24b4a","#791f1f",2);paw(105,78-u);sofa()}],
+  const u=tick%2*5;onSofa(Math.PI,{y:24-u});
+  box(106,28-u,5,62,WOODD,null,1);box(110,28-u,17,15,"#e24b4a","#791f1f",2);paw(105,78-u);sofa();restingPhones()}],
 ["«перерва?»: повертається",()=>{
-  const a=turn();onSofa(a,{y:facing(a)?16:24});if(!facing(a))phones(a);sofa();
+  const a=turn();onSofa(a,{y:facing(a)?16:24});if(!facing(a))phones(a);sofa();if(facing(a))restingPhones();
   if(facing(a)){box(30,74,68,22,"#faeeda",WOODD,3);text("перерва?",41,82,"#412402");paw(29,86);paw(99,86)}}],
 ["питає: повертається",()=>{
-  const a=turn();onSofa(a,{y:facing(a)?16:24});phones(a);sofa();
+  const a=turn();onSofa(a,{y:facing(a)?16:24});if(!facing(a))phones(a);sofa();if(facing(a))restingPhones();
   if(facing(a)){question();paw(36,88);paw(92,88)}}]]],
 ["Ви дивитесь",[
 ["у пледі, їсть",()=>{
