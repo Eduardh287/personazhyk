@@ -1,2 +1,3 @@
 html, body { margin: 0; overflow: hidden; background: transparent; }
-canvas { display: block; touch-action: none; }
+/* Anchored to the bottom so the feet stay on the ground at any display scaling. */
+canvas { display: block; position: absolute; left: 0; bottom: 0; touch-action: none; }

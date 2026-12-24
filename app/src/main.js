@@ -1,15 +1,14 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { GRID } = require('./pet');
+const { CELL, GRID } = require('./pet');
 const { clampPosition } = require('./lib/position');
 const { loadSettings, saveSettings } = require('./lib/settings');
 const { shouldShow } = require('./lib/visibility');
 const { watchFullscreen } = require('./fullscreen');
 const { trayIcon } = require('./tray-icon');
 
-const SIZE = { width: GRID.w * 6, height: GRID.h * 6 };
-const capturePath = process.env.PET_CAPTURE; // test only: save a PNG of the window and quit
+const SIZE = { width: GRID.w * CELL, height: GRID.h * CELL };
 
 let win;
 let tray;
@@ -101,6 +100,15 @@ function setDragging(on) {
   if (!on) dragTimer = null;
 }
 
+// Click-through is decided by the renderer from this. Polling avoids { forward: true },
+// which makes Electron install a system-wide mouse hook.
+function sendCursor() {
+  if (!win.isVisible()) return;
+  const cursor = screen.getCursorScreenPoint();
+  const { x, y } = win.getContentBounds();
+  win.webContents.send('cursor', { x: cursor.x - x, y: cursor.y - y });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     ...SIZE,
@@ -123,7 +131,9 @@ function createWindow() {
       devTools: false,
     },
   });
-  win.setIgnoreMouseEvents(true, { forward: true });
+  win.setIgnoreMouseEvents(true);
+  const cursorTimer = setInterval(sendCursor, 50);
+  win.on('closed', () => clearInterval(cursorTimer));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('render-process-gone', (_e, details) => {
@@ -162,13 +172,6 @@ function createTray() {
   ]));
 }
 
-async function capture() {
-  await new Promise((resolve) => setTimeout(resolve, 3000));
-  const image = await win.webContents.capturePage();
-  fs.writeFileSync(capturePath, image.toPNG());
-  app.quit();
-}
-
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -182,7 +185,7 @@ if (!app.requestSingleInstanceLock()) {
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     settings = loadSettings(settingsFile);
 
-    ipcMain.on('click-through', (_e, on) => win.setIgnoreMouseEvents(Boolean(on), { forward: true }));
+    ipcMain.on('click-through', (_e, on) => win.setIgnoreMouseEvents(Boolean(on)));
     ipcMain.on('dragging', (_e, on) => setDragging(Boolean(on)));
 
     createWindow();
@@ -193,11 +196,6 @@ if (!app.requestSingleInstanceLock()) {
     const recheck = () => keepOnScreen(settings.x === null ? null : settings);
     screen.on('display-removed', recheck);
     screen.on('display-metrics-changed', recheck);
-
-    if (capturePath) win.webContents.once('did-finish-load', () => capture().catch((err) => {
-      logError(err.message);
-      app.quit();
-    }));
   });
   app.on('will-quit', () => watcher?.stop());
 }

@@ -1,5 +1,4 @@
-const { GRID, petRects, hitTest } = window.Pet;
-const CELL = 6; // CSS pixels per grid cell
+const { GRID, cellScale, petRects, hitTest } = window.Pet;
 
 const canvas = document.getElementById('pet');
 const ctx = canvas.getContext('2d');
@@ -7,7 +6,7 @@ const frame = { dy: 0, blink: false };
 let scale = 0; // device pixels per cell
 
 function draw() {
-  scale = Math.round(CELL * window.devicePixelRatio);
+  scale = cellScale(window.devicePixelRatio);
   canvas.width = GRID.w * scale;
   canvas.height = GRID.h * scale;
   canvas.style.width = `${canvas.width / window.devicePixelRatio}px`;
@@ -48,8 +47,11 @@ function setClickThrough(on) {
   window.petHost.setClickThrough(on);
 }
 
-const onPet = (e) =>
-  hitTest(e.offsetX / canvas.clientWidth * GRID.w + GRID.x, e.offsetY / canvas.clientHeight * GRID.h + GRID.y, frame);
+// x, y are CSS pixels from the window's top-left corner.
+function onPet({ x, y }) {
+  const box = canvas.getBoundingClientRect();
+  return hitTest((x - box.left) / box.width * GRID.w + GRID.x, (y - box.top) / box.height * GRID.h + GRID.y, frame);
+}
 
 function endDrag() {
   if (!dragging) return;
@@ -57,10 +59,10 @@ function endDrag() {
   window.petHost.setDragging(false);
 }
 
-canvas.addEventListener('pointermove', (e) => { if (!dragging) setClickThrough(!onPet(e)); });
-canvas.addEventListener('pointerleave', () => { if (!dragging) setClickThrough(true); });
+// A click-through window gets no mouse events, so the main process reports the cursor position.
+window.petHost.onCursor((point) => { if (!dragging) setClickThrough(!onPet(point)); });
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !onPet(e)) return;
+  if (e.button !== 0 || !onPet({ x: e.clientX, y: e.clientY })) return;
   dragging = true;
   canvas.setPointerCapture(e.pointerId);
   window.petHost.setDragging(true);

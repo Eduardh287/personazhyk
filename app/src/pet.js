@@ -4,8 +4,15 @@
   const DARK = '#534AB7';
   const EYE = '#1B1644';
 
+  const CELL = 6; // window size in CSS pixels per grid cell
+
   // Visible area of the grid; the extra row on top is headroom for the bob.
   const GRID = { x: 0, y: -3, w: 18, h: 17 };
+
+  // Whole device pixels per cell. Rounded down so the canvas never outgrows the window.
+  function cellScale(devicePixelRatio) {
+    return Math.max(1, Math.floor(CELL * devicePixelRatio));
+  }
 
   // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body; legs stretch to stay grounded.
   function petRects({ dy = 0, blink = false } = {}) {
@@ -27,7 +34,7 @@
     return petRects(frame).some(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
   }
 
-  const api = { GRID, petRects, hitTest };
+  const api = { CELL, GRID, cellScale, petRects, hitTest };
   if (typeof module !== 'undefined') module.exports = api;
   else window.Pet = api;
 })();
