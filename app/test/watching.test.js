@@ -157,3 +157,12 @@ test('a windowed video is not moved to a screen that another program fills', () 
   watcher.update(report, 0);
   assert.strictEqual(watcher.update(report, 5000).screen, 0);
 });
+
+test('choosing "music" ends a browser video at once', () => {
+  const report = { screens: screens(), fg: { exe: 'C:\\chrome.exe', screen: 0 }, media: [{ app: 'Chrome', type: 'Music' }] };
+  const watcher = w.createWatcher();
+  watcher.update(report, 0);
+  assert.strictEqual(watcher.update(report, 10000).kind, 'video');
+  assert.strictEqual(watcher.update(report, 10100, [], 'music'), null);
+  assert.ok(watcher.music());
+});

@@ -62,6 +62,7 @@ function createWatcher() {
   let pending = null; // { kind, since }
   const appScreens = new Map(); // app id -> { screen, window }: where it was last in front
   let music = false;
+  let choice; // the browser setting of the last update
 
   function detect(report, list, browser) {
     const { screens = [], fg = {}, display = false } = report;
@@ -106,6 +107,8 @@ function createWatcher() {
   // Returns { kind, screen, since } or null.
   function update(report, now, list = [], browser = 'video') {
     music = musicPlaying(report, browser);
+    const changed = choice !== undefined && choice !== browser;
+    choice = browser;
     const found = detect(report, list, browser);
     if (found && session && found.kind === session.kind) {
       Object.assign(session, found, { seen: now });
@@ -118,9 +121,11 @@ function createWatcher() {
       }
     } else {
       pending = null;
-      // No grace over another program that has filled the video's screen.
+      // No grace over another program that has filled the video's screen, nor for a video that
+      // the user's new browser setting no longer counts as one.
       const screen = report.screens?.[session?.screen];
-      if (session?.kind === 'video' && screen?.full && (screen.cover ?? 0) !== session.window) session = null;
+      const covered = screen?.full && (screen.cover ?? 0) !== session.window;
+      if (session?.kind === 'video' && (covered || changed)) session = null;
     }
     if (session && now - session.seen >= GRACE) session = null;
     return session && { kind: session.kind, screen: session.screen, since: session.since };
