@@ -1,6 +1,23 @@
 const fs = require('node:fs');
 
-const DEFAULTS = Object.freeze({ x: null, y: null, hideOnFullscreen: true, calm: false });
+const COLORS = ['purple', 'teal', 'blue', 'pink'];
+const NAME_MAX = 12;
+
+const DEFAULTS = Object.freeze({
+  x: null, y: null, hideOnFullscreen: true, calm: false,
+  color: 'purple', name: '', sound: true, faceit: true,
+  // Edited by hand only. FACEIT.exe is the file name of the installed FACEIT client.
+  faceitProcesses: Object.freeze(['FACEIT.exe']),
+});
+
+// One line, no control or text-direction characters, at most NAME_MAX characters.
+function cleanName(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim();
+  return [...text].slice(0, NAME_MAX).join('').trim();
+}
+
+const isProcessName = (value) => typeof value === 'string' && /^[\w .()-]{1,60}\.exe$/i.test(value);
 
 // A missing or damaged file must never stop the app: fall back to defaults field by field.
 function loadSettings(file) {
@@ -16,6 +33,12 @@ function loadSettings(file) {
     hideOnFullscreen:
       typeof data.hideOnFullscreen === 'boolean' ? data.hideOnFullscreen : DEFAULTS.hideOnFullscreen,
     calm: typeof data.calm === 'boolean' ? data.calm : DEFAULTS.calm,
+    color: COLORS.includes(data.color) ? data.color : DEFAULTS.color,
+    name: cleanName(data.name),
+    sound: typeof data.sound === 'boolean' ? data.sound : DEFAULTS.sound,
+    faceit: typeof data.faceit === 'boolean' ? data.faceit : DEFAULTS.faceit,
+    faceitProcesses: Array.isArray(data.faceitProcesses) && data.faceitProcesses.length <= 5
+      && data.faceitProcesses.every(isProcessName) ? data.faceitProcesses : [...DEFAULTS.faceitProcesses],
   };
 }
 
@@ -26,4 +49,4 @@ function saveSettings(file, settings) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { loadSettings, saveSettings };
+module.exports = { COLORS, NAME_MAX, cleanName, isProcessName, loadSettings, saveSettings };

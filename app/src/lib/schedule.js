@@ -55,4 +55,22 @@ function loadSchedule(file) {
   ]));
 }
 
-module.exports = { DEFAULTS, CALM, activityAt, loadSchedule, isFestive };
+const MAX_RANGES = 4;
+
+// Takes a schedule from the settings window. Throws if anything in it is not understood.
+function checkSchedule(data) {
+  return Object.fromEntries(Object.keys(DEFAULTS).map((name) => {
+    const ranges = data?.[name];
+    if (!Array.isArray(ranges) || ranges.length > MAX_RANGES || !ranges.every(isRange)) throw new Error(`bad "${name}" hours`);
+    return [name, ranges.map(([from, to]) => [from, to])];
+  }));
+}
+
+function saveSchedule(file, data) {
+  const checked = checkSchedule(data);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(checked, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+module.exports = { DEFAULTS, CALM, MAX_RANGES, activityAt, loadSchedule, checkSchedule, saveSchedule, isFestive };

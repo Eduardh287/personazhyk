@@ -58,3 +58,18 @@ test('decorations, rain and reaching paws never catch the mouse', () => {
   assert.ok(!hitTest(19.5, 2, { scene: 'catch', tick: 1 })); // the reaching paw
   assert.ok(hitTest(9, 6, { scene: 'catch' }));
 });
+
+test('a colour repaints the bug and nothing but the bug', () => {
+  const { PALETTES } = require('../src/pet');
+  const purple = Object.values(PALETTES.purple);
+  for (const color of ['teal', 'blue', 'pink']) {
+    for (const scene of ['stand', 'work', 'film', 'sleep']) {
+      const before = petRects({ scene });
+      petRects({ scene, color }).forEach(([, , , , c], i) => {
+        const was = before[i][4];
+        assert.strictEqual(c, purple.includes(was) ? Object.values(PALETTES[color])[purple.indexOf(was)] : was);
+      });
+    }
+  }
+  assert.deepStrictEqual(petRects({ color: 'nonsense' }), petRects());
+});

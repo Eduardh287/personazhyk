@@ -5,6 +5,19 @@
   const EYE = '#1B1644';
   const ASK = '#E8890C';
 
+  // The bug's colours. Purple is what everything is drawn with; the others swap these three.
+  const PALETTES = {
+    purple: { body: BODY, dark: DARK, eye: EYE },
+    teal: { body: '#2FA89A', dark: '#1C7469', eye: '#0B2F2B' },
+    blue: { body: '#4C8FE0', dark: '#2F5FA8', eye: '#10223F' },
+    pink: { body: '#F08CBB', dark: '#B14C7E', eye: '#3F1226' },
+  };
+  const swaps = (name) => {
+    const to = Object.hasOwn(PALETTES, name) ? PALETTES[name] : PALETTES.purple;
+    return { [BODY]: to.body, [DARK]: to.dark, [EYE]: to.eye };
+  };
+  const recolor = (color, name) => swaps(name)[color] ?? color;
+
   const CELL = 3; // window size in CSS pixels per grid cell
 
   // Visible area of the grid per scene. The ground is always at y = 14 and the middle at x = 9,
@@ -427,7 +440,10 @@
   function petRects(frame = {}) {
     festive = Boolean(frame.festive);
     beat = Math.floor((frame.tick ?? 0) / 3);
-    return frame.flip ? mirror(scenery(frame)) : scenery(frame);
+    const rects = frame.flip ? mirror(scenery(frame)) : scenery(frame);
+    if (!frame.color || frame.color === 'purple') return rects;
+    const swap = swaps(frame.color);
+    return rects.map(([x, y, w, h, c]) => [x, y, w, h, swap[c] ?? c]);
   }
 
   function scenery(frame) {
@@ -447,7 +463,7 @@
     return petRects(solid).some(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
   }
 
-  const api = { CELL, GRID, GRIDS, cellScale, petRects, hitTest };
+  const api = { CELL, GRID, GRIDS, PALETTES, recolor, cellScale, petRects, hitTest };
   if (typeof module !== 'undefined') module.exports = api;
   else window.Pet = api;
 })();
