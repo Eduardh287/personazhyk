@@ -99,18 +99,26 @@ been assessed. The interface and docs are in Ukrainian. MIT license.
      Він не відповідає на запити дозволів і нічого не блокує;
    - потрібен свіжий Claude Code (2.1.335 або новіший, `claude --version`).
 
-   Покажіть зміни наперед на тимчасовій копії (справжній файл не чіпається):
+   Покажіть зміни наперед на тимчасовій копії (справжній файл не змінюється). Виконайте весь
+   блок одним викликом у теці `app`:
 
-       $d = Join-Path $env:TEMP ("personazhyk-preview-" + [guid]::NewGuid())
+       $d = Join-Path ([IO.Path]::GetTempPath()) ("personazhyk-preview-" + [guid]::NewGuid())
        New-Item -ItemType Directory $d | Out-Null
-       $real = "$HOME\.claude\settings.json"
-       if (Test-Path $real) { Copy-Item $real "$d\settings.json" }
-       node hook\install.js install "$d\settings.json"
-       (Get-Content -Raw -Encoding UTF8 "$d\settings.json" | ConvertFrom-Json).hooks.Stop | ConvertTo-Json -Depth 10
-       Remove-Item -Recurse -Force $d
+       try {
+           $real = "$HOME\.claude\settings.json"
+           if (Test-Path $real) { Copy-Item $real "$d\settings.json" }
+           node hook\install.js install "$d\settings.json"
+           (Get-Content -Raw -Encoding UTF8 "$d\settings.json" | ConvertFrom-Json).hooks.Stop | ConvertTo-Json -Depth 10
+       } finally {
+           [IO.Directory]::Delete($d, $true)
+           if (Test-Path -LiteralPath $d) { "УВАГА: тимчасову копію налаштувань не видалено: $d" }
+           else { "Тимчасову копію видалено." }
+       }
 
-   Приклад показує подію `Stop`; решта одинадцять записів такі самі. Не виводьте інші частини
-   файлу: там можуть бути секрети. Якщо задано `CLAUDE_CONFIG_DIR`, візьміть `settings.json`
+   Останнім рядком має бути «Тимчасову копію видалено.». Якщо його немає, **обов'язково скажіть
+   користувачеві**: у тимчасовій теці `personazhyk-preview-*` лишилися копії його файлу налаштувань (там можуть бути
+   секрети), її треба видалити. Приклад показує подію `Stop`; решта одинадцять записів такі самі. Не
+   виводьте інші частини файлу. Якщо задано `CLAUDE_CONFIG_DIR`, візьміть `settings.json`
    звідти й передайте шлях останнім аргументом.
 
    **Тільки після «так»:**
