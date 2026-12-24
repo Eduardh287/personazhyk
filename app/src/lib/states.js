@@ -7,7 +7,8 @@ const ASK_TTL = 60 * 60 * 1000;
 
 function createTracker() {
   // session_id -> { notice: time of a "needs you" notification or null, actors: Map }.
-  // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask }.
+  // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask, started }.
+  // started is the time of SubagentStart; only those subagents get a helper.
   const sessions = new Map();
 
   function apply(event, now) {
@@ -26,15 +27,15 @@ function createTracker() {
     }
     session.notice = null;
     const actor = agent ?? '';
-    const set = (ask) => session.actors.set(actor, { at: now, ask });
+    const set = (ask, started = session.actors.get(actor)?.started) => session.actors.set(actor, { at: now, ask, started });
 
     if (name === 'UserPromptSubmit') {
-      session.actors.clear();
+      for (const other of session.actors.values()) other.ask = false; // background subagents go on
       set(false);
     } else if (name === 'PreToolUse') set(event.tool_name === 'AskUserQuestion');
     else if (name === 'PermissionRequest') set(true);
     else if (name === 'PostToolUse' || name === 'PostToolUseFailure') set(false);
-    else if (name === 'SubagentStart' && agent) set(false);
+    else if (name === 'SubagentStart' && agent) set(false, now);
     else if (name === 'SubagentStop' && agent) session.actors.delete(agent);
     else if (name === 'Stop' || name === 'StopFailure') {
       session.actors.delete(actor);
@@ -59,7 +60,17 @@ function createTracker() {
     return all.length > 0 ? 'work' : 'idle';
   }
 
-  return { apply, state };
+  // agent_id of the running subagents, oldest first.
+  function helpers(now) {
+    prune(now);
+    return [...sessions.values()]
+      .flatMap((s) => [...s.actors])
+      .filter(([, actor]) => actor.started !== undefined)
+      .sort(([, a], [, b]) => a.started - b.started)
+      .map(([id]) => id);
+  }
+
+  return { apply, state, helpers };
 }
 
 module.exports = { createTracker, WORK_TTL, ASK_TTL };

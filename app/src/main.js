@@ -6,6 +6,7 @@ const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { activityAt, loadSchedule } = require('./lib/schedule');
+const { createHelpers } = require('./helpers-window');
 const { loadSettings, saveSettings } = require('./lib/settings');
 const { shouldShow } = require('./lib/visibility');
 const { watchFullscreen } = require('./fullscreen');
@@ -24,6 +25,7 @@ let watcher = null;
 let dragTimer = null;
 let home; // where the pet is
 let scene = 'stand';
+let helpers;
 const state = { manualHidden: false, fullscreen: false };
 
 function logError(message) {
@@ -63,15 +65,18 @@ function keepOnScreen(pos) {
   showScene();
 }
 
-// Picks the scene from what Claude is doing. Waits while the pet is being dragged.
+// Picks the scene from what Claude is doing and seats the helpers. Waits while the pet is being dragged.
 function refresh() {
   if (!win || win.isDestroyed() || dragTimer) return;
-  const state = tracker.state(Date.now());
-  const next = state === 'idle' ? activityAt(new Date(), loadSchedule(scheduleFile)) : state;
-  if (next === scene) return;
-  scene = next;
-  showScene();
-  win.webContents.send('scene', scene);
+  const now = Date.now();
+  const state = tracker.state(now);
+  const next = state === 'idle' ? activityAt(new Date(now), loadSchedule(scheduleFile)) : state;
+  if (next !== scene) {
+    scene = next;
+    showScene();
+    win.webContents.send('scene', scene);
+  }
+  helpers.update(tracker.helpers(now));
 }
 
 async function listen() {
@@ -107,6 +112,7 @@ function updateVisibility() {
     setDragging(false); // a hidden window gets no pointerup
     win.hide();
   }
+  helpers?.update(); // they hide and come back with the pet
 }
 
 function updateWatcher() {
@@ -243,6 +249,12 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.on('dragging', (_e, on) => setDragging(Boolean(on)));
 
     createWindow();
+    helpers = createHelpers({
+      pet: () => win,
+      areaOf: (bounds) => screen.getDisplayMatching(bounds).workArea,
+      gap: sizeOf('work').width / 2,
+      onError: logError,
+    });
     createTray();
     updateWatcher();
     refresh();
@@ -250,7 +262,10 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(refresh, 5000); // for what changes without an event: the clock and expiry
 
     // A monitor was unplugged or its scaling changed.
-    const recheck = () => keepOnScreen(settings.x === null ? null : settings);
+    const recheck = () => {
+      keepOnScreen(settings.x === null ? null : settings);
+      refresh();
+    };
     screen.on('display-removed', recheck);
     screen.on('display-metrics-changed', recheck);
   });

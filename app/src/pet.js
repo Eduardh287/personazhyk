@@ -151,10 +151,12 @@
 
   // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body.
   function petRects(frame = {}) {
-    const { scene = 'stand', dy = 0, blink = false } = frame;
+    const { scene = 'stand', dy = 0, blink = false, step } = frame;
     if (scene === 'work' || scene === 'ask') return atDesk(frame);
     if (IDLE[scene]) return IDLE[scene](frame);
-    return [...legs(dy), ...move(body({ blink }), 0, dy)];
+    const feet = legs(dy);
+    if (step !== undefined) feet.forEach((leg, i) => { if (i % 2 === step) leg[3] -= 1; }); // walking
+    return [...feet, ...move(body({ blink }), 0, dy)];
   }
 
   // Is the point (in cells) on a painted part of the pet?

@@ -5,10 +5,16 @@ const step = (hook_event_name, seconds, extra = {}) => ({ event: { hook_event_na
 
 const STEPS = [
   step('UserPromptSubmit', 8),
+  step('SubagentStart', 2, { agent_id: 'demo-1' }),
+  step('SubagentStart', 2, { agent_id: 'demo-2' }),
+  step('SubagentStart', 14, { agent_id: 'demo-3' }),
+  step('SubagentStop', 3, { agent_id: 'demo-2' }),
   step('PreToolUse', 8, { tool_name: 'AskUserQuestion' }),
   step('PostToolUse', 5, { tool_name: 'AskUserQuestion' }),
   step('PermissionRequest', 8, { tool_name: 'Bash' }),
   step('PostToolUse', 5, { tool_name: 'Bash' }),
+  step('SubagentStop', 3, { agent_id: 'demo-1' }),
+  step('SubagentStop', 10, { agent_id: 'demo-3' }),
   step('Stop', 0),
   step('SessionEnd', 0),
 ];
