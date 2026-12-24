@@ -60,7 +60,7 @@ const musicPlaying = (report, browser) => (report.media ?? []).length > 0 && vid
 function createWatcher() {
   let session = null; // { kind, screen, window, since, seen }
   let pending = null; // { kind, since }
-  const appScreens = new Map(); // app id -> the screen where it was last in front
+  const appScreens = new Map(); // app id -> { screen, window }: where it was last in front
   let music = false;
 
   function detect(report, list, browser) {
@@ -74,23 +74,33 @@ function createWatcher() {
     }
 
     const apps = videoApps(report, browser);
+    const cover = (i) => (screens[i]?.full ? screens[i].cover ?? 0 : 0); // the window filling a screen
+    const kept = (i) => session?.kind === 'video' && session.screen === i && Boolean(screens[i]?.full) && session.window === cover(i);
     // A fullscreen video stays one after a click on the other screen, whatever the choice.
-    if (apps.length === 0 && session?.kind === 'video' && screens[session.screen]?.full) {
+    if (apps.length === 0 && session?.kind === 'video' && kept(session.screen)) {
       apps.push(...(report.media ?? []).filter((m) => m.type !== 'Image' && isBrowser(m.app)).map((m) => m.app));
     }
     const front = exeName(fg.exe);
-    for (const { app } of report.media ?? []) if (isAppOf(app, front)) appScreens.set(app, fg.screen);
+    for (const { app } of report.media ?? []) {
+      if (isAppOf(app, front)) appScreens.set(app, { screen: fg.screen, window: cover(fg.screen) });
+    }
     const player = display && PLAYERS.includes(baseName(fg.exe)) && screens[fg.screen]?.full;
     if (apps.length === 0 && !player) return null;
-    const full = screens.findIndex((s) => s.full);
-    const known = apps.map((app) => appScreens.get(app)).find((i) => screens[i]);
+    // Is the window filling this screen the one that plays? A browser may just as well be playing
+    // behind a presentation or a game nobody listed: then that screen is not the video's.
+    const inFront = (i) => i === fg.screen && (player || apps.some((app) => isAppOf(app, front)));
+    const wasThere = (i) => apps.some((app) => appScreens.get(app)?.screen === i && appScreens.get(app).window === cover(i));
+    const plays = (i) => Boolean(screens[i]?.full) && (apps.some((app) => !isBrowser(app)) || inFront(i) || kept(i) || wasThere(i));
+    const full = plays(fg.screen) ? fg.screen : screens.findIndex((_, i) => plays(i));
+    const known = apps.map((app) => appScreens.get(app)?.screen).find((i) => screens[i]);
     let screen;
-    if (screens[fg.screen]?.full) screen = fg.screen;
-    else if (full >= 0) screen = full;
+    if (full >= 0) screen = full;
     else if (known !== undefined) screen = known;
     // Nobody knows where it is: stay with the first guess, do not follow the focus.
     else screen = session?.kind === 'video' ? session.screen : fg.screen;
-    return { kind: 'video', screen: screens[screen] ? screen : 0 };
+    if (!screens[screen]) screen = 0;
+    if (screens[screen]?.full && !plays(screen)) return null; // covered by something else
+    return { kind: 'video', screen, window: cover(screen) };
   }
 
   // Returns { kind, screen, since } or null.
@@ -106,7 +116,12 @@ function createWatcher() {
         session = { ...found, since: now, seen: now };
         pending = null;
       }
-    } else pending = null;
+    } else {
+      pending = null;
+      // No grace over another program that has filled the video's screen.
+      const screen = report.screens?.[session?.screen];
+      if (session?.kind === 'video' && screen?.full && (screen.cover ?? 0) !== session.window) session = null;
+    }
     if (session && now - session.seen >= GRACE) session = null;
     return session && { kind: session.kind, screen: session.screen, since: session.since };
   }

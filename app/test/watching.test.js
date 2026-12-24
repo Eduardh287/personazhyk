@@ -130,3 +130,30 @@ test('a closed game does not live on in another fullscreen window', () => {
   const other = { ...quiet, screens: full(22), fg: { exe: 'C:\\code.exe', screen: 1 } };
   assert.strictEqual(watcher.update(other, w.START.game + w.GRACE), null);
 });
+
+test('a browser playing behind another fullscreen program is not a video there', () => {
+  const full = (cover) => [{ full: true, cover }];
+  const media = [{ app: 'Chrome', type: 'Music' }];
+  const slides = { screens: full(22), fg: { exe: 'C:\\POWERPNT.EXE', screen: 0 }, media, display: true };
+  const watcher = w.createWatcher();
+  watcher.update(slides, 0);
+  assert.strictEqual(watcher.update(slides, 10000), null);
+  // and a video in a window gets no grace once a presentation covers it
+  const windowed = { screens: [{ full: false, cover: 0 }], fg: { exe: 'C:\\chrome.exe', screen: 0 }, media, display: true };
+  watcher.update(windowed, 20000);
+  assert.strictEqual(watcher.update(windowed, 25000).kind, 'video');
+  assert.strictEqual(watcher.update(slides, 26000), null);
+  // fullscreen in front it is one, and stays one on its screen
+  const theatre = { ...windowed, screens: full(33) };
+  watcher.update(theatre, 30000);
+  assert.strictEqual(watcher.update(theatre, 35000).screen, 0);
+  assert.strictEqual(watcher.update({ ...theatre, fg: { exe: 'C:\\code.exe', screen: 0 } }, 35000 + 2 * w.GRACE).kind, 'video');
+});
+
+test('a windowed video is not moved to a screen that another program fills', () => {
+  const screens2 = [{ full: false, cover: 0 }, { full: true, cover: 22 }];
+  const report = { screens: screens2, fg: { exe: 'C:\\chrome.exe', screen: 0 }, media: [{ app: 'Chrome', type: 'Music' }] };
+  const watcher = w.createWatcher();
+  watcher.update(report, 0);
+  assert.strictEqual(watcher.update(report, 5000).screen, 0);
+});

@@ -57,3 +57,7 @@ test('a film has popcorn, hiding and, later, dozing', () => {
   assert.strictEqual(d.watchScene('video', 155 * 1000), 'hide');
   assert.strictEqual(d.watchScene('video', 23.5 * 60 * 1000), 'doze');
 });
+
+test('a video in a window keeps the pet on its screen when the other one is taken', () => {
+  assert.deepStrictEqual(place({ watching: { kind: 'video', screen: 0 }, full: [false, true] }), { mode: 'corner', screen: 0 });
+});

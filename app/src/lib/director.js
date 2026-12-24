@@ -11,8 +11,8 @@ function placement({ home, watching, full, hideOnFullscreen }) {
 
   if (watching) {
     if (free.length > 0) return { mode: 'away', screen: free.includes(home) ? home : free[0] };
-    // One screen only: it watches from the corner.
-    if (full.length === 1) return { mode: 'corner', screen: watching.screen };
+    // One screen only, or a video in a window with nowhere else to go: it watches from the corner.
+    if (full.length === 1 || (!game && !full[watching.screen])) return { mode: 'corner', screen: watching.screen };
     return { mode: 'hidden', screen: home };
   }
   if (!blocked(home)) return { mode: 'home', screen: home };
