@@ -4,7 +4,7 @@
   const DARK = '#534AB7';
   const EYE = '#1B1644';
 
-  const CELL = 6; // window size in CSS pixels per grid cell
+  const CELL = 4; // window size in CSS pixels per grid cell
 
   // Visible area of the grid; the extra row on top is headroom for the bob.
   const GRID = { x: 0, y: -3, w: 18, h: 17 };
