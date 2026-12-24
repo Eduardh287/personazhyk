@@ -157,6 +157,7 @@ function readFiles(now) {
 function refresh() {
   clearTimeout(nextTimer);
   if (!win || win.isDestroyed() || dragTimer || asleep) return;
+  const started = performance.now();
   hearClaude();
   const now = Date.now();
   readFiles(now);
@@ -212,7 +213,9 @@ function refresh() {
   if (!frame.moving) helpers.update(crew);
   // Come back at once when a video or game has been seen for long enough.
   const due = detector.due(now) ?? Infinity;
-  nextTimer = setTimeout(refresh, Math.max(16, Math.min(due, win.isVisible() ? frame.wait : 1000)));
+  const wait = Math.min(due, win.isVisible() ? frame.wait : 1000);
+  // While it moves, the time this step took comes off the wait, or it would miss the next clock tick.
+  nextTimer = setTimeout(refresh, frame.moving ? Math.max(1, wait - (performance.now() - started)) : Math.max(16, wait));
 }
 
 async function listen() {
@@ -372,7 +375,7 @@ function setDragging(on) {
     dragTimer = setInterval(() => {
       const p = screen.getCursorScreenPoint();
       place({ x: p.x - offset.x, y: p.y - offset.y });
-    }, 16);
+    }, 14); // one clock tick, as when it walks
   } else if (dragTimer) {
     dragTimer = null;
     const bounds = petBounds();

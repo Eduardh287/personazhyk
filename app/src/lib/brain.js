@@ -5,7 +5,9 @@ const { placement, corner, watchScene } = require('./director');
 const activities = require('./activities');
 const { stillThere } = require('./ledges');
 
-const FRAME = 16; // ms between steps while moving: 60 a second
+// ms between steps while moving: 60 a second or a little more. Just under one Windows clock tick
+// (15.6 ms): a timer of 15 or 16 ms often waits for two.
+const FRAME = 14;
 const IDLE_WAIT = 1000;
 const PAUSE = [30 * 1000, 100 * 1000]; // between two things the pet does by itself
 const DANCE_EVERY = 45 * 1000;

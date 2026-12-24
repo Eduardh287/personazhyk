@@ -3,7 +3,7 @@ const { SEAT, DESK, BADGE, progress, gone, bubbleRects, ballAt } = window.Crew;
 const { stepManager } = window.Manager;
 
 const HELPER_CELL = 2; // smaller than the pet and the other sessions' bugs
-const BUSY_MS = 33; // while somebody walks
+const BUSY_MS = 14; // while somebody walks: every screen frame, but no more than about 60 a second
 const RESTING_MS = 100;
 const canvas = document.getElementById('crew');
 const ctx = canvas.getContext('2d');
@@ -12,6 +12,9 @@ let manager = null;
 const places = new Map(); // key -> screen x as drawn, so that a changed layout slides instead of jumping
 let painted = '';
 let timer = null;
+let nextFrame = null;
+let drawnAt = 0;
+let ease = 0.35; // how much of the way a sliding desk covers in one draw
 
 const dpr = () => window.devicePixelRatio;
 const px = (v) => Math.round(v * dpr());
@@ -19,7 +22,7 @@ const px = (v) => Math.round(v * dpr());
 function place(key, target) {
   const x = message.origin + target;
   const was = places.get(key);
-  const now = was === undefined || Math.abs(x - was) > 400 || Math.abs(x - was) < 1 ? x : was + (x - was) * 0.35;
+  const now = was === undefined || Math.abs(x - was) > 400 || Math.abs(x - was) < 1 ? x : was + (x - was) * ease;
   places.set(key, now);
   return now - message.origin;
 }
@@ -140,6 +143,10 @@ function paint(ops) {
 
 function draw() {
   clearTimeout(timer);
+  cancelAnimationFrame(nextFrame);
+  const at = performance.now();
+  ease = 1 - 0.65 ** (Math.min(100, at - drawnAt) / 33); // the same speed at any frame rate
+  drawnAt = at;
   const width = px(window.innerWidth);
   const height = px(window.innerHeight);
   if (canvas.width !== width || canvas.height !== height) {
@@ -155,7 +162,14 @@ function draw() {
     painted = next;
     paint(ops);
   }
-  timer = setTimeout(draw, busy ? BUSY_MS : RESTING_MS);
+  if (busy) nextFrame = requestAnimationFrame(whenDue);
+  else timer = setTimeout(draw, RESTING_MS);
+}
+
+// A screen may refresh faster than the walk needs.
+function whenDue() {
+  if (performance.now() - drawnAt < BUSY_MS) nextFrame = requestAnimationFrame(whenDue);
+  else draw();
 }
 
 window.petHost.onCrew((next) => {
