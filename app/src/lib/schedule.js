@@ -1,14 +1,43 @@
 // What the pet does while Claude is idle, by time of day. Editable in schedule.json.
 const fs = require('node:fs');
 
+// The order of the keys is the priority when ranges overlap.
 const DEFAULTS = Object.freeze({
+  sleep: [['23:00', '07:00']],
+  exercise: [['07:00', '07:20']],
+  teeth: [['07:20', '07:30'], ['22:45', '23:00']],
+  breakfast: [['07:30', '10:00']],
+  lunch: [['13:00', '14:00']],
+  cooking: [['18:45', '19:00']],
+  dinner: [['19:00', '20:00']],
+  walk: [['10:00', '11:00'], ['18:00', '18:45']],
+  telescope: [['22:00', '22:45']],
+});
+
+// The defaults of the first version, and the keys it did not have.
+const OLD_DEFAULTS = Object.freeze({
   sleep: [['23:00', '07:00']],
   breakfast: [['07:00', '10:00']],
   walk: [['10:00', '11:00'], ['18:00', '20:00']],
 });
+const ADDED = Object.keys(DEFAULTS).filter((name) => !(name in OLD_DEFAULTS));
 
+// Free time: one of these every 20 minutes. Repeats make a thing more frequent.
 const CALM = ['coffee', 'read', 'stand'];
+const FREE = Object.freeze({
+  workday: ['coffee', 'paint', 'read', 'flower', 'stand', 'plane', 'coffee', 'fish', 'read', 'meditate'],
+  weekend: ['coffee', 'fish', 'paint', 'read', 'flower', 'stand', 'fish', 'plane', 'meditate'],
+  evening: ['puzzle', 'read', 'puzzle', 'coffee', 'paint', 'stand'], // 20:00-22:00
+});
 const CALM_MS = 20 * 60 * 1000;
+
+function freeTime(date) {
+  const hour = date.getHours();
+  let list = CALM; // early or late: nothing that needs daylight
+  if (hour >= 20 && hour < 22) list = FREE.evening;
+  else if (hour >= 7 && hour < 20) list = date.getDay() % 6 === 0 ? FREE.weekend : FREE.workday;
+  return list[Math.floor(date.getTime() / CALM_MS) % list.length];
+}
 
 function minutes(text) {
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(text);
@@ -24,22 +53,55 @@ function inRange(now, [from, to]) {
   return a <= b ? now >= a && now < b : now >= a || now < b;
 }
 
-// The order of the keys is the priority when ranges overlap.
 function activityAt(date, schedule = DEFAULTS) {
   const now = date.getHours() * 60 + date.getMinutes();
   const found = Object.keys(DEFAULTS).find((name) => schedule[name].some((range) => inRange(now, range)));
-  return found ?? CALM[Math.floor(date.getTime() / CALM_MS) % CALM.length];
+  return found ?? freeTime(date);
 }
 
 // Festive dress: all December and the first week of January.
 const isFestive = (date) => date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() <= 7);
 
-// Creates the file on first start and never overwrites it afterwards.
+const sameRanges = (ranges, old) => Array.isArray(ranges) && ranges.length === old.length
+  && ranges.every((r, i) => isRange(r) && r.every((t, end) => minutes(t) === minutes(old[i][end])));
+
+// A file of the first version has none of the new keys. Hours still as that version wrote them
+// take the new defaults, anything the user changed stays. Returns null if there is nothing to do.
+function migrate(data) {
+  if (typeof data !== 'object' || Array.isArray(data) || ADDED.some((name) => name in data)) return null;
+  const next = { ...data };
+  for (const name of Object.keys(DEFAULTS)) {
+    if (!(name in data) || (name in OLD_DEFAULTS && sameRanges(data[name], OLD_DEFAULTS[name]))) next[name] = DEFAULTS[name];
+  }
+  return next;
+}
+
+// Keeps the file as it was in schedule.json.old. If anything fails the file is left alone.
+function rewrite(file, data) {
+  try {
+    try {
+      fs.copyFileSync(file, `${file}.old`, fs.constants.COPYFILE_EXCL);
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+    }
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch {
+    // the new hours work from memory; the next start tries again
+  }
+}
+
+// Creates the file on first start; afterwards rewrites it only once, to migrate the first version's.
 // A damaged file or field falls back to the default.
 function loadSchedule(file) {
   let data = {};
   try {
     data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) ?? {};
+    const migrated = migrate(data);
+    if (migrated) {
+      data = migrated;
+      rewrite(file, data);
+    }
   } catch (err) {
     if (err.code === 'ENOENT') {
       try {
@@ -73,4 +135,4 @@ function saveSchedule(file, data) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { DEFAULTS, CALM, MAX_RANGES, activityAt, loadSchedule, checkSchedule, saveSchedule, isFestive };
+module.exports = { DEFAULTS, OLD_DEFAULTS, CALM, FREE, MAX_RANGES, activityAt, loadSchedule, checkSchedule, saveSchedule, isFestive };

@@ -54,7 +54,11 @@ const HOOKS = {
   error: 'Не вдалося прочитати файл налаштувань Claude Code: перевірте, чи це правильний JSON.',
 };
 
-const HOURS = { sleep: 'Сон', breakfast: 'Сніданок', walk: 'Прогулянка' };
+// In the order of the day.
+const HOURS = {
+  sleep: 'Сон', exercise: 'Зарядка', teeth: 'Зуби й умивання', breakfast: 'Сніданок', lunch: 'Обід',
+  walk: 'Прогулянка', cooking: 'Готування', dinner: 'Вечеря', telescope: 'Телескоп',
+};
 let shownHours = '';
 
 function element(tag, props = {}, ...children) {

@@ -40,7 +40,7 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .dot.blue { background: #4C8FE0; }
 .dot.pink { background: #F08CBB; }
 .hours { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.hours > b { width: 80px; font-weight: 400; }
+.hours > b { width: 120px; font-weight: 400; }
 .range { display: flex; align-items: center; gap: 4px; }
 .range button, .hours > button { padding: 2px 9px; }
 ul { margin: 0; padding-left: 18px; user-select: text; overflow-wrap: anywhere; }
