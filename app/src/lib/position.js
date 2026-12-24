@@ -32,4 +32,15 @@ function clampPosition(pos, size, workAreas) {
   };
 }
 
-module.exports = { clampPosition };
+// The window of a scene, centred on the pet's home box with the same ground line, kept on screen.
+function sceneBounds(home, base, size, workAreas) {
+  const pos = { x: home.x + (base.width - size.width) / 2, y: home.y + base.height - size.height };
+  return { ...clampPosition(pos, size, workAreas), ...size };
+}
+
+// The other way round: where the home box is, given a scene window.
+function homeOf(bounds, base) {
+  return { x: Math.round(bounds.x + (bounds.width - base.width) / 2), y: bounds.y + bounds.height - base.height };
+}
+
+module.exports = { clampPosition, sceneBounds, homeOf };

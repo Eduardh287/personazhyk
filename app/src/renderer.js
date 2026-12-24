@@ -1,11 +1,12 @@
-const { GRID, cellScale, petRects, hitTest } = window.Pet;
+const { GRIDS, cellScale, petRects, hitTest } = window.Pet;
 
 const canvas = document.getElementById('pet');
 const ctx = canvas.getContext('2d');
-const frame = { dy: 0, blink: false };
+const frame = { scene: 'stand', tick: 0, turn: 0, dy: 0, blink: false };
 let scale = 0; // device pixels per cell
 
 function draw() {
+  const GRID = GRIDS[frame.scene];
   scale = cellScale(window.devicePixelRatio);
   canvas.width = GRID.w * scale;
   canvas.height = GRID.h * scale;
@@ -19,11 +20,29 @@ function draw() {
   }
 }
 
-// Idle animation: a slow two-step bob and an occasional blink.
+// A slow two-step bob; the faster tick drives typing and other small movements.
 setInterval(() => {
-  frame.dy = frame.dy ? 0 : -0.5;
+  frame.tick += 1;
+  frame.dy = Math.floor(frame.tick / 3) % 2 ? -0.5 : 0;
   draw();
-}, 900);
+}, 300);
+
+// When Claude asks, the pet turns round in two steps.
+let turnTimers = [];
+function setScene(scene) {
+  if (scene === frame.scene) return;
+  turnTimers.forEach(clearTimeout);
+  frame.scene = scene;
+  frame.turn = 0;
+  if (scene === 'ask') {
+    turnTimers = [1, 2].map((turn) => setTimeout(() => {
+      frame.turn = turn;
+      draw();
+    }, turn * 250));
+  }
+  draw();
+}
+window.petHost.onScene(setScene);
 
 function scheduleBlink() {
   setTimeout(() => {
@@ -49,6 +68,7 @@ function setClickThrough(on) {
 
 // x, y are CSS pixels from the window's top-left corner.
 function onPet({ x, y }) {
+  const GRID = GRIDS[frame.scene];
   const box = canvas.getBoundingClientRect();
   return hitTest((x - box.left) / box.width * GRID.w + GRID.x, (y - box.top) / box.height * GRID.h + GRID.y, frame);
 }

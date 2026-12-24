@@ -6,7 +6,10 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test"
+    "test": "node --test",
+    "demo": "node hook/demo.js",
+    "hooks:install": "node hook/install.js install",
+    "hooks:remove": "node hook/install.js remove"
   },
   "devDependencies": {
     "electron": "^45.8.2"

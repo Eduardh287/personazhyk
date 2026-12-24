@@ -1,14 +1,18 @@
 const { app, BrowserWindow, Menu, Tray, ipcMain, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { CELL, GRID } = require('./pet');
-const { clampPosition } = require('./lib/position');
+const { CELL, GRIDS } = require('./pet');
+const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
+const { loadToken, writeServerFile, startServer } = require('./lib/server');
+const { createTracker } = require('./lib/states');
 const { loadSettings, saveSettings } = require('./lib/settings');
 const { shouldShow } = require('./lib/visibility');
 const { watchFullscreen } = require('./fullscreen');
 const { trayIcon } = require('./tray-icon');
 
-const SIZE = { width: GRID.w * CELL, height: GRID.h * CELL };
+const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
+const BASE = sizeOf('stand'); // the saved position is the top-left corner of this box
+const tracker = createTracker();
 
 let win;
 let tray;
@@ -16,6 +20,8 @@ let settings;
 let settingsFile;
 let watcher = null;
 let dragTimer = null;
+let home; // where the pet is
+let scene = 'stand';
 const state = { manualHidden: false, fullscreen: false };
 
 function logError(message) {
@@ -37,15 +43,58 @@ function save() {
 
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
 function place(pos) {
-  win.setBounds({ ...pos, ...SIZE });
+  win.setBounds({ ...pos, ...sizeOf(scene) });
+}
+
+function workAreas() {
+  const primary = screen.getPrimaryDisplay();
+  const others = screen.getAllDisplays().filter((d) => d.id !== primary.id);
+  return [primary, ...others].map((d) => d.workArea);
+}
+
+function showScene() {
+  place(sceneBounds(home, BASE, sizeOf(scene), workAreas()));
 }
 
 function keepOnScreen(pos) {
-  const primary = screen.getPrimaryDisplay();
-  const others = screen.getAllDisplays().filter((d) => d.id !== primary.id);
-  const next = clampPosition(pos, SIZE, [primary, ...others].map((d) => d.workArea));
-  place(next);
-  return next;
+  home = clampPosition(pos, BASE, workAreas());
+  showScene();
+}
+
+// Picks the scene from what Claude is doing. Waits while the pet is being dragged.
+function refresh() {
+  if (!win || win.isDestroyed() || dragTimer) return;
+  const state = tracker.state(Date.now());
+  const next = state === 'idle' ? 'stand' : state;
+  if (next === scene) return;
+  scene = next;
+  showScene();
+  win.webContents.send('scene', scene);
+}
+
+async function listen() {
+  const file = path.join(app.getPath('userData'), 'server.json');
+  const token = loadToken(file);
+  try {
+    const server = await startServer({
+      token,
+      onEvent: (event) => {
+        tracker.apply(event, Date.now());
+        refresh();
+      },
+    });
+    server.on('error', (err) => logError(`event server: ${err.message}`));
+    writeServerFile(file, { port: server.address().port, token });
+    app.on('will-quit', () => {
+      try {
+        writeServerFile(file, { token }); // the port is not ours any more
+      } catch (err) {
+        logError(`cannot update server.json: ${err.message}`);
+      }
+    });
+  } catch (err) {
+    logError(`cannot listen for Claude events: ${err.message}`);
+  }
 }
 
 function updateVisibility() {
@@ -93,11 +142,12 @@ function setDragging(on) {
       place({ x: p.x - offset.x, y: p.y - offset.y });
     }, 16);
   } else if (dragTimer) {
-    const [x, y] = win.getPosition();
-    Object.assign(settings, keepOnScreen({ x, y }));
+    dragTimer = null;
+    keepOnScreen(homeOf(win.getBounds(), BASE));
+    Object.assign(settings, home);
     save();
+    refresh();
   }
-  if (!on) dragTimer = null;
 }
 
 // Click-through is decided by the renderer from this. Polling avoids { forward: true },
@@ -111,7 +161,7 @@ function sendCursor() {
 
 function createWindow() {
   win = new BrowserWindow({
-    ...SIZE,
+    ...BASE,
     show: false,
     frame: false,
     transparent: true,
@@ -142,6 +192,7 @@ function createWindow() {
   });
   keepOnScreen(settings);
   win.once('ready-to-show', updateVisibility);
+  win.webContents.on('did-finish-load', () => win.webContents.send('scene', scene));
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -191,6 +242,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     updateWatcher();
+    listen();
+    setInterval(refresh, 5000); // for what changes without an event: expiry
 
     // A monitor was unplugged or its scaling changed.
     const recheck = () => keepOnScreen(settings.x === null ? null : settings);
