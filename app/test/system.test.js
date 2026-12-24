@@ -36,6 +36,36 @@ test('a failing check never hides the pet', async () => {
   assert.strictEqual(errors.length, 1);
 });
 
+// The answers watchClient gives when the list behaves like this, one entry per check.
+function answers(script) {
+  return new Promise((resolve) => {
+    const seen = [];
+    let n = 0;
+    const watch = watchClient({
+      names: ['FACEIT.exe'],
+      list: async () => {
+        if (script[n++] === 'error') throw new Error('slow');
+        return script[n - 1] === 'on' ? row : none;
+      },
+      onResult: (running) => {
+        seen.push(running);
+        if (seen.length === script.length) {
+          watch.stop();
+          resolve(seen);
+        }
+      },
+      interval: 1,
+    });
+  });
+}
+
+test('a failed check keeps the last answer, but not forever', async () => {
+  assert.deepStrictEqual(await answers(['on', 'error', 'on']), [true, true, true]);
+  assert.deepStrictEqual(await answers(['off', 'error']), [false, false]);
+  const broken = ['on', 'error', 'error', 'error', 'error', 'error'];
+  assert.deepStrictEqual(await answers(broken), [true, true, true, true, true, false]);
+});
+
 test('autostart reflects what Windows says', () => {
   const calls = [];
   let answer = { openAtLogin: false, launchItems: [] };

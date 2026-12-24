@@ -4,6 +4,7 @@ const path = require('node:path');
 const { isProcessName } = require('./settings');
 
 const POLL = 5000;
+const MISSES = 5; // failed checks in a row before the last answer is dropped
 
 // An anti-cheat service runs all the time and must not hide the pet forever. Services are also
 // left out by the session filter below; this is the second guard, for a hand-edited list.
@@ -28,20 +29,22 @@ async function isRunning(names, list = tasklist) {
   return false;
 }
 
-// Asks now and then every few seconds; onResult(running) after each answer. A failed check
-// counts as "not running": the pet must never disappear because of an error.
+// Asks now and then every few seconds; onResult(running) after each check. A failed or slow check
+// keeps the last answer, so it cannot bring the pet back in the middle of a match. With no answer
+// yet, or after MISSES failures in a row, it is "not running": errors must not hide the pet forever.
 function watchClient({ names, onResult, onError = () => {}, list = tasklist, interval = POLL }) {
   let stopped = false;
   let timer = null;
-  let failed = false;
+  let running = false;
+  let misses = 0;
   async function check() {
-    let running = false;
     try {
       running = await isRunning(names, list);
-      failed = false;
+      misses = 0;
     } catch (err) {
-      if (!failed) onError(`cannot check for FACEIT: ${err.message}`);
-      failed = true;
+      if (misses === 0) onError(`cannot check for FACEIT: ${err.message}`);
+      misses += 1;
+      if (misses >= MISSES) running = false;
     }
     if (stopped) return;
     onResult(running);
