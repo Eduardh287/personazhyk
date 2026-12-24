@@ -13,13 +13,22 @@ test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 test('the default day, with exact borders and midnight wrap', () => {
   for (const [h, m, expected] of [
     [23, 0, 'sleep'], [0, 0, 'sleep'], [6, 59, 'sleep'],
-    [7, 0, 'exercise'], [7, 19, 'exercise'], [7, 20, 'teeth'], [7, 30, 'breakfast'], [9, 59, 'breakfast'],
-    [10, 0, 'walk'], [10, 59, 'walk'], [13, 0, 'lunch'], [13, 59, 'lunch'],
-    [18, 0, 'walk'], [18, 45, 'cooking'], [19, 0, 'dinner'], [19, 59, 'dinner'],
+    [7, 0, 'exercise'], [7, 19, 'exercise'], [7, 20, 'teeth'], [7, 30, 'breakfast'], [9, 54, 'breakfast'], [9, 55, 'dishes'], [9, 59, 'dishes'],
+    [10, 0, 'walk'], [10, 59, 'walk'], [13, 0, 'lunch'], [13, 59, 'dishes'],
+    [18, 0, 'walk'], [18, 45, 'cooking'], [19, 0, 'dinner'], [19, 59, 'dishes'],
     [22, 0, 'telescope'], [22, 45, 'teeth'], [22, 59, 'teeth'],
   ]) assert.strictEqual(activityAt(at(h, m)), expected, `${h}:${m}`);
   for (const [h, m] of [[11, 0], [15, 30], [17, 59]]) assert.ok(FREE.workday.includes(activityAt(at(h, m))), `${h}:${m}`);
   for (const [h, m] of [[20, 0], [21, 59]]) assert.ok(FREE.evening.includes(activityAt(at(h, m))), `${h}:${m}`);
+});
+
+test('after a meal it washes up, never for more than half of it', () => {
+  const short = { ...DEFAULTS, lunch: [['13:00', '13:04']], dinner: [['23:50', '00:10']], sleep: [] };
+  assert.strictEqual(activityAt(at(13, 1), short), 'lunch');
+  assert.strictEqual(activityAt(at(13, 2), short), 'dishes');
+  assert.strictEqual(activityAt(at(0, 4), short), 'dinner');
+  assert.strictEqual(activityAt(at(0, 5), short), 'dishes');
+  assert.ok(GRIDS.dishes);
 });
 
 test('free time takes turns every 20 minutes and follows the hour and the weekend', () => {

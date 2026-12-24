@@ -38,6 +38,7 @@ let dragTimer = null;
 let nextTimer = null;
 let scene = 'stand';
 let flip = false;
+let peek = 0; // which way the video is while it works
 let festive = isFestive(new Date());
 let spotNow = null; // where the brain last put the pet's home box
 let cursorNear = false;
@@ -116,7 +117,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, festive, color: settings.color, growth: settings.flower.stage, name: settings.name, side: padding().side });
+  win.webContents.send('scene', { scene, flip, peek, festive, color: settings.color, growth: settings.flower.stage, name: settings.name, side: padding().side });
 }
 
 const screenOf = (rect) => {
@@ -185,9 +186,10 @@ function refresh() {
     }
   }
   const holidays = isFestive(new Date(now));
-  if (frame.scene !== scene || frame.flip !== flip || holidays !== festive) {
+  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive) {
     scene = frame.scene;
     flip = frame.flip;
+    peek = frame.peek;
     festive = holidays;
     send();
   }

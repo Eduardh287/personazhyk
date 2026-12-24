@@ -3,40 +3,62 @@ const { GRIDS, cellScale, petRects, hitTest } = window.Pet;
 const canvas = document.getElementById('pet');
 const ctx = canvas.getContext('2d');
 const label = document.getElementById('name');
-const frame = { scene: 'stand', flip: false, tick: 0, turn: 0, dy: 0, blink: false };
+const frame = { scene: 'stand', flip: false, peek: 0, tick: 0, turn: 0, dy: 0, blink: false };
 let scale = 0; // device pixels per cell
+let painted = ''; // what is on the canvas now
 
 function draw() {
   const GRID = GRIDS[frame.scene];
   scale = cellScale(window.devicePixelRatio);
-  canvas.width = GRID.w * scale;
-  canvas.height = GRID.h * scale;
-  canvas.style.width = `${canvas.width / window.devicePixelRatio}px`;
-  canvas.style.height = `${canvas.height / window.devicePixelRatio}px`;
-  label.style.bottom = canvas.style.height;
   // Round both edges, not width and height, so neighbouring rectangles never leave seams.
   const px = (v, origin) => Math.round((v - origin) * scale);
-  for (const [x, y, w, h, color] of petRects(frame)) {
+  const rects = petRects(frame).map(([x, y, w, h, color]) => {
+    const left = px(x, GRID.x);
+    const top = px(y, GRID.y);
+    return [left, top, px(x + w, GRID.x) - left, px(y + h, GRID.y) - top, color];
+  });
+  const width = GRID.w * scale;
+  const height = GRID.h * scale;
+  // Painting costs far more than working out the picture: skip it when nothing moved by a pixel.
+  const next = `${width}x${height}:${rects.join()}`;
+  if (next === painted) return;
+  painted = next;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    canvas.style.width = `${width / window.devicePixelRatio}px`;
+    canvas.style.height = `${height / window.devicePixelRatio}px`;
+    label.style.bottom = canvas.style.height;
+  } else ctx.clearRect(0, 0, width, height);
+  for (const [x, y, w, h, color] of rects) {
     ctx.fillStyle = color;
-    ctx.fillRect(px(x, GRID.x), px(y, GRID.y), px(x + w, GRID.x) - px(x, GRID.x), px(y + h, GRID.y) - px(y, GRID.y));
+    ctx.fillRect(x, y, w, h);
   }
 }
 
-// A slow two-step bob; the faster tick drives typing and other small movements.
+// frame.tick is time counted in ticks, with fractions, so that movements have in-between poses.
 const QUICK = new Set(['run', 'walk', 'butterfly', 'dance', 'energy', 'umbrella', 'catch', 'plane']); // these move faster
+const tickMs = () => (QUICK.has(frame.scene) ? 160 : 300);
+const FRAME_MS = 33;
+const RESTING_MS = 66; // slow scenes need fewer in-between poses
+let last = performance.now();
 function animate() {
-  frame.tick += 1;
-  frame.dy = Math.floor(frame.tick / 3) % 2 ? -0.5 : 0;
+  const now = performance.now();
+  frame.tick += Math.min(1000, now - last) / tickMs();
+  last = now;
+  // A slow bob, up and down about once a second.
+  frame.dy = -0.25 * (1 - Math.cos(Math.PI * frame.tick / 3));
   draw();
-  setTimeout(animate, QUICK.has(frame.scene) ? 160 : 300);
+  setTimeout(animate, QUICK.has(frame.scene) || frame.scene === 'celebrate' ? FRAME_MS : RESTING_MS);
 }
-setTimeout(animate, 300);
+setTimeout(animate, FRAME_MS);
 
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, festive, color, growth, name = '', side = 0 }) {
+function setScene({ scene, flip, peek = 0, festive, color, growth, name = '', side = 0 }) {
   frame.flip = flip;
+  frame.peek = peek;
   frame.festive = festive;
   frame.color = color;
   frame.growth = growth;

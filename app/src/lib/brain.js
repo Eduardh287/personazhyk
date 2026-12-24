@@ -5,7 +5,7 @@ const { placement, corner, watchScene } = require('./director');
 const activities = require('./activities');
 const { stillThere } = require('./ledges');
 
-const FRAME = 33; // ms between steps while moving
+const FRAME = 16; // ms between steps while moving: 60 a second
 const IDLE_WAIT = 1000;
 const PAUSE = [30 * 1000, 100 * 1000]; // between two things the pet does by itself
 const DANCE_EVERY = 45 * 1000;
@@ -17,7 +17,9 @@ const CATCH_REACH = 70; // px from the pet's home box
 
 // Things done in one place for a set time: no wandering off or dancing in the middle of them.
 const SETTLED = new Set(['sleep', 'breakfast', 'exercise', 'teeth', 'lunch', 'cooking', 'dinner',
-  'telescope', 'flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate']);
+  'dishes', 'telescope', 'flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate']);
+// The settled things of free time: music may interrupt them for a dance.
+const PASTIMES = new Set(['flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate']);
 
 const same = (a, b) => a.x === b.x && a.y === b.y;
 
@@ -87,7 +89,7 @@ function createBrain({ rng = Math.random } = {}) {
     if (place.mode === 'hidden') {
       plan = null;
       pos = null; // it comes back where it belongs by then, not across a screen it must avoid
-      return { hidden: true, ...spot, scene: 'stand', flip: false, wait: IDLE_WAIT };
+      return { hidden: true, ...spot, scene: 'stand', flip: false, peek: 0, wait: IDLE_WAIT };
     }
     pos ??= { ...spot };
 
@@ -104,8 +106,14 @@ function createBrain({ rng = Math.random } = {}) {
     else if (place.mode !== 'home') category = 'aside';
     else if (pastime === 'walk') category = 'walk';
     else if (fishingNow) category = 'fish';
-    else if (SETTLED.has(pastime)) category = 'rest';
+    else if (SETTLED.has(pastime) && !(input.music && PASTIMES.has(pastime))) category = 'rest';
     const flip = scene === 'fish' && leftEdge; // the water is on the outer side
+    // Working while a video plays: which way is the video, for a look now and then.
+    let peek = 0;
+    if (watching?.kind === 'video' && (scene === 'work' || scene === 'energy')) {
+      const video = areas[watching.screen];
+      peek = video.x + video.width / 2 < spot.x + size.width / 2 ? -1 : 1;
+    }
 
     // The window under the pet moved or closed: fall.
     if (plan?.ledge) {
@@ -170,14 +178,14 @@ function createBrain({ rng = Math.random } = {}) {
         const { leg } = step;
         const moving = !same(leg.from, leg.to);
         return {
-          hidden: false, ...pos, scene: leg.scene, flip: leg.flip, moving,
+          hidden: false, ...pos, scene: leg.scene, flip: leg.flip, peek: leg.scene === scene ? peek : 0, moving,
           wait: moving ? FRAME : Math.max(FRAME, Math.min(IDLE_WAIT, step.left)),
         };
       }
       plan = null;
-      return { hidden: false, ...pos, scene, flip, wait: FRAME };
+      return { hidden: false, ...pos, scene, flip, peek, wait: FRAME };
     }
-    return { hidden: false, ...pos, scene, flip, wait: IDLE_WAIT };
+    return { hidden: false, ...pos, scene, flip, peek, wait: IDLE_WAIT };
   }
 
   return { tick, drop };

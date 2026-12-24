@@ -53,10 +53,22 @@ function inRange(now, [from, to]) {
   return a <= b ? now >= a && now < b : now >= a || now < b;
 }
 
+const MEALS = new Set(['breakfast', 'lunch', 'dinner']);
+const DISHES_MIN = 5; // the end of a meal goes to washing up, but never more than half of it
+
 function activityAt(date, schedule = DEFAULTS) {
   const now = date.getHours() * 60 + date.getMinutes();
-  const found = Object.keys(DEFAULTS).find((name) => schedule[name].some((range) => inRange(now, range)));
-  return found ?? freeTime(date);
+  for (const name of Object.keys(DEFAULTS)) {
+    const range = schedule[name].find((r) => inRange(now, r));
+    if (!range) continue;
+    if (MEALS.has(name)) {
+      const [from, to] = range.map(minutes);
+      const left = (to - now + 1440) % 1440;
+      if (left <= Math.min(DISHES_MIN, Math.floor(((to - from + 1440) % 1440) / 2))) return 'dishes';
+    }
+    return name;
+  }
+  return freeTime(date);
 }
 
 // Festive dress: all December and the first week of January.
@@ -135,4 +147,4 @@ function saveSchedule(file, data) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { DEFAULTS, OLD_DEFAULTS, CALM, FREE, MAX_RANGES, activityAt, loadSchedule, checkSchedule, saveSchedule, isFestive };
+module.exports = { DISHES_MIN, DEFAULTS, OLD_DEFAULTS, CALM, FREE, MAX_RANGES, activityAt, loadSchedule, checkSchedule, saveSchedule, isFestive };

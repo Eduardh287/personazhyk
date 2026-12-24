@@ -98,6 +98,23 @@ test('finished work is celebrated and music is danced to', () => {
   assert.ok(names(run(brain, { music: true }, 30000, 40000)).includes('dance'));
 });
 
+test('free time still dances to music, meals and sleep do not', () => {
+  for (const [idle, dances] of [['paint', true], ['plane', true], ['lunch', false], ['sleep', false]]) {
+    const brain = createBrain({ rng: seeded(1) });
+    run(brain, { idle }, 0, 4000);
+    assert.strictEqual(names(run(brain, { idle, music: true }, 5000, 20000)).includes('dance'), dances, idle);
+  }
+});
+
+test('working while a video plays, it peeks towards the video', () => {
+  const brain = createBrain({ rng: seeded(1) });
+  const watching = { kind: 'video', screen: 1, since: 0 };
+  const there = run(brain, { claude: 'work', watching }, 0, 8000).at(-1);
+  assert.deepStrictEqual([there.scene, there.peek], ['work', -1]);
+  assert.strictEqual(run(brain, { claude: 'work', watching: { ...watching, kind: 'game' } }, 9000, 12000).at(-1).peek, 0);
+  assert.strictEqual(run(brain, { claude: 'work' }, 13000, 20000).at(-1).peek, 0);
+});
+
 test('dropping it somewhere stops what it was doing', () => {
   const brain = createBrain({ rng: seeded(3) });
   run(brain, { idle: 'walk' }, 0, 2000);
