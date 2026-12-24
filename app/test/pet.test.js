@@ -73,3 +73,30 @@ test('a colour repaints the bug and nothing but the bug', () => {
   }
   assert.deepStrictEqual(petRects({ color: 'nonsense' }), petRects());
 });
+
+const DAY_SCENES = ['exercise', 'teeth', 'lunch', 'cooking', 'dinner', 'flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate', 'telescope'];
+
+test('each activity has its own picture, and the flower grows inside it', () => {
+  const pictures = DAY_SCENES.map((scene) => {
+    assert.ok(GRIDS[scene], scene);
+    return JSON.stringify(petRects({ scene }));
+  });
+  assert.strictEqual(new Set(pictures).size, DAY_SCENES.length);
+  const grid = GRIDS.flower;
+  const stages = [0, 1, 2, 3, 4, 5].map((growth) => {
+    for (let tick = 0; tick < 48; tick++) {
+      for (const [x, y, w, h] of petRects({ scene: 'flower', growth, tick })) {
+        assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= 14, `${growth}: ${[x, y, w, h]}`);
+      }
+    }
+    return JSON.stringify(petRects({ scene: 'flower', growth }));
+  });
+  assert.strictEqual(new Set(stages).size, 6);
+});
+
+test('water, smoke, stars and a flying plane never catch the mouse', () => {
+  assert.ok(!hitTest(20, 13, { scene: 'fish' }));
+  assert.ok(!hitTest(-5.5, -7, { scene: 'telescope' })); // the moon
+  assert.ok(!hitTest(30, 3, { scene: 'plane', tick: 20 }));
+  for (const scene of DAY_SCENES) assert.ok(hitTest(9, scene === 'meditate' ? 3 : 4, { scene }), scene);
+});

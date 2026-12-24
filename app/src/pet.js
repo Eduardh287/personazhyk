@@ -39,6 +39,13 @@
     perch: { x: 0, y: -3, w: 18, h: 20, below: 3 },
     film: desk, doze: desk, hide: desk, game: desk, cheer: desk, sofaAsk: desk,
     break: { x: -8, y: -10, w: 34, h: 24 },
+    exercise: desk, teeth: desk, meditate: desk,
+    cooking: { x: -8, y: -10, w: 34, h: 24 },
+    lunch: { x: -3, y: -3, w: 24, h: 17 }, dinner: { x: -3, y: -3, w: 24, h: 17 },
+    puzzle: { x: -3, y: -3, w: 24, h: 17 },
+    flower: { x: -8, y: -10, w: 34, h: 24 }, fish: { x: -8, y: -10, w: 34, h: 24 },
+    paint: { x: -8, y: -10, w: 34, h: 24 }, telescope: { x: -8, y: -10, w: 34, h: 24 },
+    plane: { x: -15, y: -10, w: 48, h: 24 },
   };
   const GRID = GRIDS.stand;
 
@@ -436,6 +443,211 @@
     },
   };
 
+  // The activities of the day. Props that are only air or water are left out of the hit test (solid).
+  const RED = '#E24B4A';
+  const GREY = '#888780';
+  const PALE = '#B4B2A9';
+  const COAL = '#2C2C2A';
+  const METAL = '#55544F';
+  const GOLD = '#EF9F27';
+  const WATER = '#85B7EB';
+  const GREEN = '#1D9E75';
+
+  const table = (cloth, y = 9) => [[-3, y, 24, 2, cloth], [-2, y + 2, 1.5, 12 - y, WOOD_DARK], [18.5, y + 2, 1.5, 12 - y, WOOD_DARK]];
+  const steam = (x, y, tick) => [0, 1].map((i) => [x + i * 2, y - ((tick + i * 2) % 4) * 0.6, 0.6, 1.2, PALE]);
+
+  const ACTIVITY = {
+    // Jumping jacks, squats, then little dumbbells, on a mat.
+    exercise({ tick = 0, blink }) {
+      const part = Math.floor(tick / 8) % 3;
+      const up = Math.floor(tick / 2) % 2 === 0;
+      const dy = [up ? -2 : 0, up ? 0 : 2, 0][part];
+      const claws = [[up ? -6 : 0, up ? -6 : 0], [-2, -2], [up ? -5 : 0, up ? 0 : -5]][part];
+      const feet = part === 0 && up ? [1.5, 5, 12, 15.5] : [3, 6, 11, 14];
+      const bell = (x, y) => [[x, y, 1, 3, METAL], [x + 1, y + 1, 2, 1, GREY], [x + 3, y, 1, 3, METAL]];
+      return [
+        [-3, 13.5, 24, 0.5, '#5DCAA5'],
+        ...legs(dy, feet), ...move(body({ blink, claws }), 0, dy), [2, 2 + dy, 14, 1, RED], // headband
+        ...(part === 2 ? [...bell(-1, 5.5 + claws[0] + dy), ...bell(15, 5.5 + claws[1] + dy)] : []),
+      ];
+    },
+    // Brushing teeth over the basin, then washing its face.
+    teeth({ tick = 0, solid }) {
+      const brushing = tick % 32 < 18;
+      const s = tick % 2;
+      const tool = brushing
+        ? [[7 + s, 7.5, 2.5, 1, WHITE], [7 + s, 8.5, 2.5, 0.5, WATER], [9.5 + s, 8, 7, 1, '#5DCAA5'],
+          [6.5, 9, 1.5, 1.5, WHITE], [9, 9.5 - s * 0.5, 1, 1, WHITE], [5.5 + s, 8, 1, 1, WHITE]]
+        : [[3 + s, 3, 3, 2, DARK], [12 - s, 3, 3, 2, DARK], ...[[1, 2], [4, 7.5], [13, 7], [15.5, 1.5]].map(([x, y]) => [x, y + s, 1.2, 1.2, WATER])];
+      const water = solid || brushing ? [] : [0, 1, 2].map((i) => [-0.5, 6.5 + ((tick + i * 1.4) % 4), 0.6, 0.9, WATER]);
+      return [
+        ...legs(0), ...body({ blink: !brushing, claws: brushing ? [2, 1] : [-2, -2] }), ...tool,
+        [-2.5, 4.5, 1.2, 6.5, GREY], [-2.5, 4.5, 3, 1.2, GREY], ...water, // tap
+        [-3, 10.5, 22, 1.5, PALE], [-1, 12, 18, 2, GREY], // basin
+        [17.5, 1.5, 3.5, 0.8, METAL], [18, 2, 3, 6, '#5DCAA5'], [18, 5.5, 3, 0.8, WHITE], [18, 7, 3, 0.8, WHITE], // towel
+      ];
+    },
+    // Borscht at a little table with a checked cloth.
+    lunch({ tick = 0, dy = 0, blink }) {
+      const eating = tick % 8 > 4;
+      const spoon = eating ? [[9, 7.5, 2, 1.2, PALE], [11, 7.5, 5.5, 0.6, PALE]] : [[11, 6.5, 2, 1, PALE], [13, 5.5, 3.5, 1, PALE]];
+      return [
+        ...legs(dy), ...move(body({ blink: blink || eating, claws: [2, eating ? 1 : 0] }), 0, dy), ...spoon,
+        ...table(WHITE), ...[-3, 1, 5, 9, 13, 17].map((x) => [x, 9, 2, 1, RED]), ...[-1, 3, 7, 11, 15, 19].map((x) => [x, 10, 2, 1, RED]),
+        [4, 8, 10, 1.5, '#4C8FE0'], [5, 9.5, 8, 0.8, '#4C8FE0'], [4.5, 7.8, 9, 0.8, '#A3213A'], [8, 7.8, 2, 0.6, WHITE], // bowl
+        [16, 7.5, 4, 1.5, '#E5A653'], [16, 7.5, 4, 0.5, WOOD], // bread
+        ...steam(5, 6, tick),
+      ];
+    },
+    // Dinner by candlelight.
+    dinner({ tick = 0, dy = 0, blink, solid }) {
+      const bite = tick % 12 > 8;
+      const flame = tick % 2 ? 0.3 : 0;
+      const fork = bite ? [[9, 7.5, 1.5, 1.5, '#C98B4B'], [10.5, 8, 4, 0.6, PALE]] : [[12.5, 6, 1.5, 1.5, PALE], [14, 7, 3, 0.6, PALE]];
+      return [
+        ...legs(dy), ...move(body({ blink: blink || bite, claws: [1.5, bite ? 1 : 0.5] }), 0, dy), ...fork,
+        ...table('#2F3B66'),
+        [3, 8.3, 11, 0.9, WHITE], [6, 6.8, 4, 1.8, '#C98B4B'], [10, 7.3, 2, 0.8, WHITE], [11.5, 7, 1, 1.4, WHITE], // drumstick
+        [4, 7.5, 1, 1, GREEN], [5, 7.8, 1, 0.8, GREEN],
+        [-1.5, 6.5, 2.5, 2, '#A3213A'], [-0.7, 8.5, 0.8, 0.5, PALE], // glass
+        [18, 4, 1.5, 5, '#F1EFE8'], [17.2, 8.5, 3, 0.7, GOLD], [18.4, 3.2, 0.6, 1, COAL],
+        [18, 0.8 + flame, 1.5, 2.4 - flame, GOLD], [18.4, 1.8, 0.7, 1.2, '#FAC775'],
+        ...(solid ? [] : [[16.8, 1.5, 0.5, 0.5, '#FAC775'], [20, 0.8, 0.5, 0.5, '#FAC775']].slice(tick % 2)),
+      ];
+    },
+    // At the stove with a spoon. Now and then the pot smokes.
+    cooking({ tick = 0, dy = 0, blink, solid }) {
+      const burning = tick % 40 >= 26;
+      const stir = [0, 1, 2, 1][tick % 4];
+      const hat = festive ? [] : [[5, -3, 8, 4, WHITE], [4, -5, 4, 2.5, WHITE], [7, -6, 4, 3, WHITE], [10, -5, 4, 2.5, WHITE], [5, 0, 8, 0.5, PALE]];
+      const smoke = [0, 1, 2, 3, 4].map((i) => {
+        const rise = (tick * 1.5 + i * 2.6) % 10.5;
+        return [13 + (i % 3) * 2 - 1, 1 - rise, 3, 2.5, i % 2 ? GREY : METAL];
+      });
+      return [
+        ...legs(dy), ...move(body({ blink: blink || (burning && tick % 2 === 0), claws: [burning ? -4 + (tick % 2) * 2 : 0, -2] }), 0, dy), ...hat,
+        [14.5 + stir, -0.5, 1, 5, WOOD], // spoon
+        [13, 4, 8, 4, METAL], [12.5, 4, 9, 0.8, PALE], [21, 5, 0.6, 1.5, COAL],
+        [12, 8, 9, 6, '#D3D1C7'], [12, 8, 9, 1, COAL], [13.5, 10.5, 6, 2.5, COAL], [14.5, 9.3, 1, 0.7, RED], [17.5, 9.3, 1, 0.7, METAL],
+        ...[13.5, 16, 18.5].map((x, i) => [x, 8 - ((tick + i) % 2) * 0.4, 1.5, 0.8, GOLD]), // flame
+        ...(solid ? [] : burning ? smoke : steam(15, 1.5, tick)),
+      ];
+    },
+    // Watering its flower, which is a bit taller every day it gets water.
+    flower({ tick = 0, dy = 0, blink, growth = 0, solid }) {
+      const stage = Math.max(0, Math.min(5, growth));
+      const pouring = tick % 24 < 16;
+      const top = 10 - [1.5, 3, 4.5, 6, 7, 7.5][stage];
+      const leaf = (y, side) => [side < 0 ? 20.5 : 23, y, 2, 1, GREEN];
+      const head = stage === 5
+        ? [[21.5, top - 2, 2, 2, '#F08CBB'], [21.5, top + 1, 2, 2, '#F08CBB'], [20, top - 0.5, 2, 2, '#F08CBB'], [23, top - 0.5, 2, 2, '#F08CBB'], [21.5, top - 0.3, 2, 1.6, GOLD]]
+        : stage === 4 ? [[21.6, top - 1.5, 1.8, 2, '#F08CBB'], [21.6, top, 1.8, 0.8, GREEN]]
+          : [[21.3, top - 0.5, 1, 1, '#5DCAA5'], [22.7, top - 0.5, 1, 1, '#5DCAA5']];
+      return [
+        ...legs(dy), ...move(body({ blink: blink || !pouring, claws: [0, pouring ? -4 : 1] }), 0, dy),
+        [22.2, top, 0.7, 10 - top, GREEN], ...(stage >= 1 ? [leaf(8, -1)] : []), ...(stage >= 2 ? [leaf(7, 1)] : []), ...(stage >= 3 ? [leaf(5, -1)] : []),
+        ...head,
+        [19.5, 10, 6, 1.2, '#D9713F'], [20.3, 11.2, 4.4, 2.8, '#B9542B'],
+        // the can, tipped while pouring
+        ...(pouring
+          ? [[15.5, -1, 4, 3.5, '#2F8F86'], [19.5, -0.5, 2.5, 1, '#2F8F86'], [21.5, 0, 1.5, 1.2, PALE], [15.5, -2, 3, 1, COAL]]
+          : [[15.5, 6, 4, 3.5, '#2F8F86'], [19.5, 6, 2, 1, '#2F8F86'], [21, 5.5, 1.2, 1.2, PALE], [15.5, 5, 3, 1, COAL]]),
+        ...(solid || !pouring ? [] : [0, 1, 2].map((i) => [21.3 + (i % 2) * 1.2, 1.5 + ((tick * 1.3 + i * 2) % 6), 0.6, 1, WATER])),
+      ];
+    },
+    // On the edge of the screen with a rod; the water is at the edge. Now and then a fish.
+    fish({ tick = 0, dy = 0, blink, solid }) {
+      const caught = tick % 40 >= 30;
+      const bob = tick % 4 < 2 ? 0 : 0.5;
+      const rod = Array.from({ length: 8 }, (_, i) => [16.5 + i * 0.9, 5.5 - i * 0.9, 1.2, 1.2, i < 2 ? COAL : WOOD]);
+      const end = caught ? 4 : 11.5 + bob;
+      const hat = festive ? [] : [[5, -2, 8, 3, '#E5C06A'], [1, 0.5, 16, 1, '#E5C06A'], [5, -0.3, 8, 0.8, RED]];
+      return [
+        ...legs(dy), ...move(body({ blink, claws: [0, caught ? -2 : 0] }), 0, dy), ...hat, ...rod,
+        [23.5, -1, 0.4, end + 1, PALE],
+        ...(caught
+          ? [[22, 4, 3, 4.5, GOLD], [22.5, 8.5, 2, 1, GOLD], [21.5, 9.5, 4, 1, '#D9713F'], [22.5, 5, 0.8, 0.8, COAL]]
+          : [[22.7, end, 2, 1, RED], [22.7, end + 1, 2, 0.8, WHITE]]),
+        [-7, 10, 5, 4, GREY], [-7.5, 9.5, 6, 0.8, PALE], [-5.5, 7.5, 1, 2, GOLD], [-6.2, 7, 2.4, 0.8, GOLD], // bucket
+        ...(solid ? [] : [[19, 12.5, 7, 1.5, '#4C8FE0'], [19.5 + bob * 2, 12.5, 2, 0.5, WATER], [23 - bob * 2, 13.2, 2, 0.5, WATER]]),
+      ];
+    },
+    // A picture that fills in stroke by stroke.
+    paint({ tick = 0, dy = 0, blink }) {
+      const picture = [
+        [19, 0, 6, 4, WATER], [19, 4, 6, 2, WATER], [23, 0.5, 1.5, 1.5, GOLD], [19, 6, 6, 2, '#5DCAA5'],
+        [20.5, 4, 3, 2.5, RED], [21, 3, 2, 1, RED], [21.5, 5, 1, 1.5, WOOD_DARK], [20, 6.8, 1, 0.8, '#F08CBB'],
+      ];
+      const done = Math.floor(tick / 4) % (picture.length + 3);
+      const dab = tick % 2;
+      const next = picture[Math.min(done, picture.length - 1)];
+      const beret = festive ? [] : [[4, -1, 10, 2, RED], [3, 0, 3, 1, RED], [8.5, -2, 1, 1, RED]];
+      return [
+        ...legs(dy), ...move(body({ blink, claws: [1, -1] }), 0, dy), ...beret,
+        [19, 8, 0.8, 6, WOOD_DARK], [24.2, 8, 0.8, 6, WOOD_DARK],
+        [18, -1, 8, 10, WOOD], [18.5, -0.5, 7, 9, WHITE], ...picture.slice(0, done),
+        [16.5 + dab, 5, 3, 0.7, WOOD_DARK], [19.5 + dab, 4.8, 1.2, 1.2, next[4]], // brush
+        [-5, 6.5, 6, 4, '#E5A653'], [-4, 7.3, 1, 1, RED], [-2.3, 7.3, 1, 1, '#4C8FE0'], [-4, 9, 1, 1, GREEN], [-2.3, 9, 1, 1, GOLD],
+      ];
+    },
+    // Putting a jigsaw together.
+    puzzle({ tick = 0, dy = 0, blink }) {
+      const colours = [WATER, GOLD, WATER, '#5DCAA5', RED, '#5DCAA5'];
+      const slot = (i) => [3 + (i % 6) * 2, 8 + Math.floor(i / 6) * 2];
+      const placed = Math.floor(tick / 4) % 12;
+      const step = tick % 4;
+      const [sx, sy] = slot(placed);
+      const at = [17 + (sx - 17) * step / 3, 6 + (sy - 6) * step / 3];
+      return [
+        ...legs(dy), ...move(body({ blink, look: 1, claws: [3, 0] }), 0, dy),
+        [2.5, 7.5, 13, 5, '#F1EFE8'],
+        ...Array.from({ length: placed }, (_, i) => [...slot(i), 1.8, 1.8, colours[(i * 5 + Math.floor(i / 6)) % colours.length]]),
+        [...at, 1.8, 1.8, colours[placed % colours.length]], [at[0] + 1.8, at[1] + 0.5, 0.7, 0.7, colours[placed % colours.length]],
+        [at[0] + 0.8, at[1] - 0.8, 2, 1.2, DARK], // the claw holding it
+        [-3, 12.5, 24, 1.5, WOOD], [-2, 10, 1.8, 1.8, GOLD], [-0.8, 11, 1.8, 1.5, RED], [17.5, 11, 1.8, 1.5, WATER], [19, 10, 1.8, 1.8, '#5DCAA5'],
+      ];
+    },
+    // Throwing a paper plane and watching it glide a little way.
+    plane({ tick = 0, dy = 0, blink, solid }) {
+      const phase = tick % 24;
+      const flying = phase >= 8;
+      const t = Math.min(1, (phase - 8) / 12);
+      const paper = (x, y) => [[x, y - 1.5, 1, 1, GREY], [x, y - 0.5, 2.5, 1, '#D3D1C7'], [x, y + 0.5, 4.5, 1, '#D3D1C7'], [x, y + 1.5, 6, 0.6, GREY], [x + 1, y + 2.1, 2, 0.8, PALE]];
+      const claw = flying ? -2 : phase > 4 ? -5 : -4;
+      const at = flying ? [17 + t * 10, -1 - Math.sin(t * Math.PI) * 4 + t * 8] : [phase > 4 ? 14.5 : 16, 6 + claw - 2];
+      return [
+        ...legs(dy), ...move(flying ? profile({ blink, claws: [0, claw] }) : body({ blink, claws: [0, claw] }), 0, dy),
+        ...(solid && flying ? [] : paper(...at)),
+        ...(solid || !flying || t === 1 ? [] : [1, 2].map((i) => [at[0] - i * 2, at[1] + 1 + i * 0.5, 0.8, 0.5, PALE])),
+      ];
+    },
+    // Eyes closed, floating a little above its cushion.
+    meditate({ tick = 0, solid }) {
+      const lift = [-1.5, -2, -2.5, -2][Math.floor(tick / 3) % 4];
+      const glow = [[-2, -4], [18.5, -3], [8.5, -8], [-2.5, 4], [19, 5]]
+        .filter((_, i) => (i + Math.floor(tick / 3)) % 2 === 0).flatMap(([x, y]) => [[x, y + 0.7, 2, 0.6, GOLD], [x + 0.7, y, 0.6, 2, GOLD]]);
+      return [
+        [1, 12, 16, 2, '#D4537E'], [2, 11.5, 14, 0.8, '#E2739A'],
+        ...move(body({ blink: true, claws: [2, 2] }), 0, lift),
+        [2, 11 + lift, 6, 1, DARK], [10, 11 + lift, 6, 1, DARK], [5, 12 + lift, 8, 0.8, DARK], // folded legs
+        ...(solid ? [] : glow),
+      ];
+    },
+    // Looking at the moon and stars through a telescope.
+    telescope({ tick = 0, dy = 0, blink, solid }) {
+      const stars = [[-1, -8], [6, -9], [13, -7], [-6, -1], [19, -9]]
+        .flatMap(([x, y], i) => ((i + Math.floor(tick / 3)) % 3 ? [[x, y + 0.5, 1.5, 0.5, GOLD], [x + 0.5, y, 0.5, 1.5, GOLD]] : [[x + 0.5, y + 0.5, 0.5, 0.5, GOLD]]));
+      const moon = [[-6, -9, 2.5, 1, '#FAC775'], [-7, -8, 2, 3, '#FAC775'], [-6, -5, 2.5, 1, '#FAC775']];
+      const tube = Array.from({ length: 6 }, (_, i) => [15 + i * 1.5, 4.5 - i * 1.3, 2.5, 2.2 + i * 0.15, i % 3 === 2 ? GOLD : METAL]);
+      return [
+        ...legs(dy), ...move(profile({ blink, claws: [0, 0] }), 0, dy),
+        [19.5, 5, 0.8, 9, WOOD_DARK], [17.5, 9, 0.8, 5, WOOD_DARK], [21.5, 9, 0.8, 5, WOOD_DARK],
+        ...tube, [14, 5, 1.5, 1.5, COAL], [23.5, -3, 2, 3, WATER],
+        ...(solid ? [] : [...stars, ...moon]),
+      ];
+    },
+  };
+
   // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body; flip mirrors the picture.
   function petRects(frame = {}) {
     festive = Boolean(frame.festive);
@@ -449,7 +661,7 @@
   function scenery(frame) {
     const { scene = 'stand', dy = 0, blink = false, step } = frame;
     if (scene === 'work' || scene === 'ask' || scene === 'energy') return atDesk(frame);
-    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene];
+    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene] ?? ACTIVITY[scene];
     if (special) return special(frame);
     const feet = legs(dy);
     if (step !== undefined) feet.forEach((leg, i) => { if (i % 2 === step) leg[3] -= 1; }); // walking
