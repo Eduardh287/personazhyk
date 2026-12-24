@@ -1,5 +1,5 @@
 # Passive watcher. Prints one JSON line whenever something changes:
-#   screens: monitor rectangles and whether something covers each one fully
+#   screens: monitor rectangles, whether something covers each one fully and that window's handle
 #   fg:      executable path of the foreground window's process (nothing else about it) and its monitor
 #   windows: rectangles of normal windows, topmost first (no titles, no contents)
 #   media:   app id and playback type of media sessions that are playing (no titles)
@@ -49,6 +49,9 @@ public static class Watch {
   const int GWL_STYLE = -16, GWL_EXSTYLE = -20, WS_CAPTION = 0x00C00000;
   const int WS_EX_TOPMOST = 0x8, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x08000000;
 
+  // Windows seen covering a monitor while in front: a game stays one after a click elsewhere.
+  static readonly Dictionary<long, bool> Proven = new Dictionary<long, bool>();
+
   public static void Init() {
     try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { }
     SetProcessDPIAware();
@@ -86,6 +89,7 @@ public static class Watch {
     EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT rect, IntPtr data) { monitors.Add(rect); return true; }, IntPtr.Zero);
     var full = new bool[monitors.Count];
     var settled = new bool[monitors.Count];
+    var cover = new long[monitors.Count];
     var windows = new List<string>();
     IntPtr foreground = GetForegroundWindow(), shell = GetShellWindow();
 
@@ -116,7 +120,11 @@ public static class Watch {
         bool covers = GetWindowRect(w, out outer) && outer.Left <= m.Left && outer.Top <= m.Top && outer.Right >= m.Right && outer.Bottom >= m.Bottom;
         if (covers && !(zoomed && captioned)) {
           // Invisible click catchers are often topmost or layered: trust those only when in front.
-          if (w == foreground || (ex & (WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW)) == 0) full[i] = settled[i] = true;
+          if (w == foreground) Proven[w.ToInt64()] = true;
+          if (Proven.ContainsKey(w.ToInt64()) || (ex & (WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW)) == 0) {
+            full[i] = settled[i] = true;
+            cover[i] = w.ToInt64();
+          }
           continue;
         }
         long overlapW = Math.Min(r.Right, m.Right) - Math.Max(r.Left, m.Left);
@@ -130,7 +138,7 @@ public static class Watch {
     }, IntPtr.Zero);
 
     var screens = new List<string>();
-    for (int i = 0; i < monitors.Count; i++) screens.Add("[" + Numbers(monitors[i]) + "," + (full[i] ? "1" : "0") + "]");
+    for (int i = 0; i < monitors.Count; i++) screens.Add("[" + Numbers(monitors[i]) + "," + (full[i] ? "1" : "0") + "," + cover[i] + "]");
 
     string fg = "null";
     RECT front;
@@ -151,29 +159,42 @@ public static class Watch {
 
 # Media sessions come from a Windows Runtime API. Without it everything else still works.
 $manager = $null
-try {
-  Add-Type -AssemblyName System.Runtime.WindowsRuntime
-  $type = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
-  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-  })[0]
-  $task = $asTask.MakeGenericMethod($type).Invoke($null, @($type::RequestAsync()))
-  if ($task.Wait(5000)) { $manager = $task.Result }
-} catch {
-  [Console]::Error.WriteLine("media sessions unavailable: $($_.Exception.Message)")
-}
-
-function Get-Playing {
-  if ($null -eq $manager) { return '' }
-  $items = foreach ($session in $manager.GetSessions()) {
-    try {
-      $info = $session.GetPlaybackInfo()
-      if ("$($info.PlaybackStatus)" -eq 'Playing') {
-        "[$([Watch]::Text($session.SourceAppUserModelId)),$([Watch]::Text("$($info.PlaybackType)"))]"
-      }
-    } catch { } # a session may close while being read
+$retryAt = [DateTime]::MinValue
+function Connect-Media {
+  $script:retryAt = [DateTime]::UtcNow.AddSeconds(60)
+  try {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $type = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+    $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+      $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    })[0]
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($type::RequestAsync()))
+    if ($task.Wait(5000)) { $script:manager = $task.Result }
+  } catch {
+    [Console]::Error.WriteLine("media sessions unavailable: $($_.Exception.Message)")
   }
-  return (@($items) -join ',')
+}
+Connect-Media
+
+# A failing media service must not take the window watching down with it: ask for it again later.
+function Get-Playing {
+  if ($null -eq $manager -and [DateTime]::UtcNow -ge $retryAt) { Connect-Media }
+  if ($null -eq $manager) { return '' }
+  try {
+    $items = foreach ($session in $manager.GetSessions()) {
+      try {
+        $info = $session.GetPlaybackInfo()
+        if ("$($info.PlaybackStatus)" -eq 'Playing') {
+          "[$([Watch]::Text($session.SourceAppUserModelId)),$([Watch]::Text("$($info.PlaybackType)"))]"
+        }
+      } catch { } # a session may close while being read
+    }
+    return (@($items) -join ',')
+  } catch {
+    [Console]::Error.WriteLine("media sessions failed: $($_.Exception.Message)")
+    $script:manager = $null
+    return ''
+  }
 }
 
 [Watch]::Init()

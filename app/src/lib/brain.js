@@ -78,7 +78,10 @@ function createBrain({ rng = Math.random } = {}) {
       const floor = motion.floorOf(areas[motion.areaIndex(pos, size, areas)], size);
       if (!stillThere(ledges, ledge, x1, x2)) {
         plan = null; // on the floor there is nothing to fall from: just go home
-        if (pos.y < floor - 2) {
+        // Something urgent, or a screen gone fullscreen: leave at once, no falling and looking about.
+        const leave = category === 'claude' || category === 'watch' || category === 'aside'
+          || full[motion.areaIndex(pos, size, areas)];
+        if (!leave && pos.y < floor - 2) {
           const down = motion.fall(pos, floor);
           start(now, [down, motion.stay('look', down.to, 2000)], { category, spot });
         }

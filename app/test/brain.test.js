@@ -103,3 +103,14 @@ test('dropping it somewhere stops what it was doing', () => {
   const frame = brain.tick({ ...base, home: { x: 100, y: 200 }, now: 2000 });
   assert.deepStrictEqual([frame.x, frame.y, frame.scene], [100, 200, 'stand']);
 });
+
+test('a game going fullscreen under a perched pet sends it away at once', () => {
+  const brain = createBrain({ rng: seeded(7) });
+  const ledges = [{ id: 1, screen: 0, y: 300, x1: 200, x2: 900 }];
+  let now = 0;
+  let frame = brain.tick({ ...base, ledges, now });
+  while (frame.scene !== 'perch') frame = brain.tick({ ...base, ledges, now: (now += frame.wait) });
+  const frames = run(brain, { full: [true, false] }, now + 100, now + 2500);
+  assert.ok(!names(frames).includes('look'));
+  assert.ok(frames.filter((f) => f.now >= now + 2000).every((f) => f.x < 0));
+});

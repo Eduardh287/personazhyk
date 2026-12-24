@@ -32,7 +32,7 @@ const video = (extra) => ({ screens: screens(), fg: { exe: 'C:\\chrome.exe', scr
 const quiet = { screens: screens(), fg: { exe: 'C:\\code.exe', screen: 0 }, media: [], display: false };
 
 test('a video starts after a few seconds and survives a pause', () => {
-  const watcher = w.createWatcher();
+  const watcher = started();
   assert.strictEqual(watcher.update(video(), 0), null);
   assert.strictEqual(watcher.update(video(), w.START.video).screen, 1);
   assert.strictEqual(watcher.update(quiet, w.START.video + w.GRACE - 1).kind, 'video');
@@ -40,7 +40,7 @@ test('a video starts after a few seconds and survives a pause', () => {
 });
 
 test('the video stays on its screen when the user works on the other one', () => {
-  const watcher = w.createWatcher();
+  const watcher = started();
   watcher.update(video(), 0);
   const elsewhere = video({ fg: { exe: 'C:\\code.exe', screen: 0 } });
   assert.strictEqual(watcher.update(elsewhere, 5000).screen, 1);
@@ -66,4 +66,74 @@ test('the games file is created once and tolerates damage', () => {
   fs.writeFileSync(file, '{oops');
   assert.deepStrictEqual(w.loadGames(file), []);
   assert.strictEqual(fs.readFileSync(file, 'utf8'), '{oops');
+});
+
+// A first quiet report, so that the display request is seen turning on.
+const started = () => {
+  const watcher = w.createWatcher();
+  watcher.update(quiet, -10000);
+  return watcher;
+};
+
+test('app ids that do not look like the exe still find their screen', () => {
+  for (const [app, exe] of [
+    ['308046B0AF4A39CB', 'C:\\firefox.exe'],
+    ['Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic', 'C:\\Microsoft.Media.Player.exe'],
+  ]) {
+    const watcher = started();
+    const playing = { media: [{ app, type: 'Video' }] };
+    watcher.update(video({ ...playing, fg: { exe, screen: 1 } }), 0);
+    const elsewhere = video({ ...playing, fg: { exe: 'C:\\winword.exe', screen: 0 } });
+    assert.strictEqual(watcher.update(elsewhere, 5000).screen, 1, app);
+  }
+});
+
+test('a video on an unknown screen does not follow the focus', () => {
+  const watcher = started();
+  const on = (screen) => video({ fg: { exe: 'C:\\code.exe', screen } });
+  watcher.update(on(0), 0);
+  assert.strictEqual(watcher.update(on(0), 5000).screen, 0);
+  assert.strictEqual(watcher.update(on(1), 6000).screen, 0);
+});
+
+test('music is not a video when the display was already kept on', () => {
+  const watcher = w.createWatcher();
+  const held = { ...quiet, display: true };
+  watcher.update(held, 0);
+  watcher.update(video(), 60000);
+  assert.strictEqual(watcher.update(video(), 70000), null);
+  assert.ok(watcher.music());
+  // a fullscreen browser is a video all the same
+  const full = video({ screens: screens(false, true) });
+  watcher.update(full, 80000);
+  assert.strictEqual(watcher.update(full, 90000).kind, 'video');
+  // and stays one after a click on the other screen
+  const away = { ...full, fg: { exe: 'C:\\code.exe', screen: 0 } };
+  assert.strictEqual(watcher.update(away, 90000 + 2 * w.GRACE).kind, 'video');
+});
+
+test('a request that came long after the music started is not the browser\'s', () => {
+  const watcher = started();
+  watcher.update(video({ display: false }), 0);
+  watcher.update(video(), 60000);
+  assert.strictEqual(watcher.update(video(), 70000), null);
+});
+
+test('the next video in a row is still a video', () => {
+  const watcher = started();
+  watcher.update(video(), 0);
+  watcher.update(video(), 5000);
+  watcher.update(video({ display: false }), 100000);
+  watcher.update(video(), 101000);
+  assert.strictEqual(watcher.update(video(), 101000 + 2 * w.GRACE).kind, 'video');
+});
+
+test('a closed game does not live on in another fullscreen window', () => {
+  const full = (cover) => [{ full: true, cover }, { full: false, cover: 0 }];
+  const game = { screens: full(11), fg: { exe: 'D:\\steamapps\\common\\g\\g.exe', screen: 0 } };
+  const watcher = w.createWatcher();
+  watcher.update(game, 0);
+  watcher.update(game, w.START.game);
+  const other = { ...quiet, screens: full(22), fg: { exe: 'C:\\code.exe', screen: 1 } };
+  assert.strictEqual(watcher.update(other, w.START.game + w.GRACE), null);
 });

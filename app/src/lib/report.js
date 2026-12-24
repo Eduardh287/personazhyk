@@ -6,7 +6,7 @@ function parseReport(line) {
   try {
     const data = JSON.parse(line);
     return {
-      screens: data.screens.map((s) => ({ ...rect(s), full: s[4] === 1 })),
+      screens: data.screens.map((s) => ({ ...rect(s), full: s[4] === 1, cover: s[5] ?? 0 })),
       fg: data.fg && { exe: data.fg[0], monitor: rect(data.fg.slice(1)) },
       windows: data.windows.map(([id, x, y, width, height, max]) => ({ id, x, y, width, height, max: max === 1 })),
       media: data.media.map(([app, type]) => ({ app, type })),

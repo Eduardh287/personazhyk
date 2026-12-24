@@ -5,7 +5,7 @@ const { CELL, GRIDS } = require('./pet');
 const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
 const { createBrain } = require('./lib/brain');
 const { findLedges } = require('./lib/ledges');
-const { createWatcher, loadGames, musicPlaying } = require('./lib/watching');
+const { createWatcher, loadGames } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { activityAt, loadSchedule } = require('./lib/schedule');
@@ -97,10 +97,10 @@ const screenOf = (rect) => {
 // The watcher speaks physical pixels and its own monitor order.
 function convert(raw) {
   const dip = (r) => screen.screenToDipRect(null, { x: r.x, y: r.y, width: r.width, height: r.height });
-  const full = workAreas().map(() => false);
-  for (const s of raw.screens) if (s.full) full[screenOf(dip(s))] = true;
+  const screens = workAreas().map(() => ({ full: false, cover: 0 }));
+  for (const s of raw.screens) if (s.full) screens[screenOf(dip(s))] = { full: true, cover: s.cover };
   return {
-    screens: full.map((value) => ({ full: value })),
+    screens,
     fg: raw.fg ? { exe: raw.fg.exe, screen: screenOf(dip(raw.fg.monitor)) } : { exe: '', screen: 0 },
     windows: raw.windows.map((w) => ({ ...dip(w), id: w.id, max: w.max })),
     media: raw.media,
@@ -134,7 +134,7 @@ function refresh() {
     watching,
     full,
     ledges: findLedges(seen.windows, areas, BASE, blockedScreens),
-    music: musicPlaying(seen),
+    music: detector.music(),
     areas,
     home: homeSpot(),
     size: BASE,
