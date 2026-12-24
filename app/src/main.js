@@ -24,6 +24,8 @@ const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h *
 const BASE = sizeOf('stand'); // the saved position is the top-left corner of this box
 const APP_DIR = path.join(__dirname, '..');
 const LABEL_ROW = 16; // px above the pet for its name
+// The widest a session's name may be over the pet: the next desk's label starts just beyond half of it.
+const TAG_MAX = 70;
 const tracker = createTracker();
 const brain = createBrain();
 const roster = createRoster();
@@ -54,7 +56,7 @@ let cursorTimer = null;
 let faceitWatch = null;
 let launcher;
 let claudeWas = 'idle';
-let placed = { top: 0, side: 0 }; // room around the pet in its window, taken by the name
+let placed = { top: 0, side: 0, left: 0 }; // room around the pet in its window, taken by the name
 
 function logError(message) {
   console.error(message);
@@ -78,24 +80,34 @@ const tag = () => sessionTag ?? settings.name;
 
 function padding() {
   if (!tag()) return { top: 0, side: 0 };
-  const wide = [...tag()].length * 8 + 12;
+  const wide = Math.min([...tag()].length * 8 + 12, sessionTag ? TAG_MAX : Infinity);
   return { top: LABEL_ROW, side: Math.max(0, Math.ceil((wide - sizeOf(scene).width) / 2)) };
 }
 
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
 function place(pos) {
-  placed = padding();
+  const { top, side } = padding();
   const { width, height } = sizeOf(scene);
-  const next = { x: pos.x - placed.side, y: pos.y - placed.top, width: width + 2 * placed.side, height: height + placed.top };
+  // At the edge of a screen the name moves inwards instead of being cut off: the pet stays put.
+  let left = side;
+  if (side > 0) {
+    const area = screen.getDisplayMatching({ x: Math.round(pos.x), y: Math.round(pos.y), width, height }).workArea;
+    const x = Math.max(area.x, Math.min(pos.x - side, area.x + area.width - width - 2 * side));
+    left = Math.round(Math.max(0, Math.min(2 * side, pos.x - x)));
+  }
+  const shifted = left !== placed.left;
+  placed = { top, side, left };
+  const next = { x: pos.x - left, y: pos.y - top, width: width + 2 * side, height: height + top };
   // Moving a transparent window costs processor time: only when it really goes somewhere.
   const now = win.getBounds();
   if (Object.keys(next).some((key) => next[key] !== now[key])) win.setBounds(next);
+  if (shifted) send(); // where the pet is drawn inside its window
 }
 
 // The window without the room for the name: everything else thinks in these.
 function petBounds() {
   const { x, y, width, height } = win.getBounds();
-  return { x: x + placed.side, y: y + placed.top, width: width - 2 * placed.side, height: height - placed.top };
+  return { x: x + placed.left, y: y + placed.top, width: width - 2 * placed.side, height: height - placed.top };
 }
 
 const below = () => (GRIDS[scene].below ?? 0) * CELL; // what hangs under the ground line
@@ -125,7 +137,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, peek, festive, color: settings.color, growth: settings.flower.stage, name: tag(), side: padding().side });
+  win.webContents.send('scene', { scene, flip, peek, festive, color: settings.color, growth: settings.flower.stage, name: tag(), narrow: Boolean(sessionTag), side: placed.left });
 }
 
 const screenOf = (rect) => {

@@ -59,7 +59,7 @@ setTimeout(animate, FRAME_MS);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, peek = 0, festive, color, growth, name = '', side = 0 }) {
+function setScene({ scene, flip, peek = 0, festive, color, growth, name = '', narrow = false, side = 0 }) {
   frame.flip = flip;
   frame.peek = peek;
   frame.festive = festive;
@@ -67,6 +67,7 @@ function setScene({ scene, flip, peek = 0, festive, color, growth, name = '', si
   frame.growth = growth;
   label.textContent = name;
   label.hidden = !name;
+  label.classList.toggle('narrow', narrow);
   canvas.style.left = `${side}px`; // the window is wider than the pet when the name is
   if (scene === frame.scene) {
     draw();
