@@ -15,6 +15,10 @@ const ENERGY_AFTER = 60 * 60 * 1000; // working without a break
 const CATCH_EVERY = 5 * 60 * 1000;
 const CATCH_REACH = 70; // px from the pet's home box
 
+// Things done in one place for a set time: no wandering off or dancing in the middle of them.
+const SETTLED = new Set(['sleep', 'breakfast', 'exercise', 'teeth', 'lunch', 'cooking', 'dinner',
+  'telescope', 'flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate']);
+
 const same = (a, b) => a.x === b.x && a.y === b.y;
 
 // Is the cursor close to the pet?
@@ -35,6 +39,8 @@ function createBrain({ rng = Math.random } = {}) {
   let askSince = null;
   let wasNear = false;
   let nextCatch = 0;
+  let noFishing = false; // the user pulled it away from the water
+  let fishingNow = false;
 
   const later = (now) => now + PAUSE[0] + rng() * (PAUSE[1] - PAUSE[0]);
 
@@ -48,6 +54,7 @@ function createBrain({ rng = Math.random } = {}) {
     plan = null;
     nextActivity = later(now);
     wasNear = true; // the cursor that dragged it is still there
+    noFishing ||= fishingNow;
   }
 
   // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen }
@@ -65,9 +72,17 @@ function createBrain({ rng = Math.random } = {}) {
 
     const homeScreen = motion.areaIndex(home, size, areas);
     const place = placement({ home: homeScreen, watching, full, hideOnFullscreen: input.hideOnFullscreen });
-    const spot = place.screen === homeScreen && (place.mode === 'home' || place.mode === 'away')
+    let spot = place.screen === homeScreen && (place.mode === 'home' || place.mode === 'away')
       ? home
       : corner(areas[place.screen], size, watching && areas[watching.screen]);
+
+    // Fishing is done from the nearer side edge of the screen. It moves the window, so not in calm mode.
+    if (idle !== 'fish') noFishing = false;
+    const pastime = idle === 'fish' && (calm || noFishing || place.mode !== 'home') ? 'read' : idle;
+    fishingNow = pastime === 'fish' && claude === 'idle' && !watching && !input.music;
+    const area = areas[homeScreen];
+    const leftEdge = home.x + size.width / 2 < area.x + area.width / 2;
+    if (fishingNow) spot = { x: leftEdge ? area.x : area.x + area.width - size.width, y: motion.floorOf(area, size) };
 
     if (place.mode === 'hidden') {
       plan = null;
@@ -81,14 +96,16 @@ function createBrain({ rng = Math.random } = {}) {
     else if (claude === 'ask') scene = watching && place.mode !== 'home' ? 'sofaAsk' : 'ask';
     else if (claude === 'work') scene = now - workSince >= ENERGY_AFTER ? 'energy' : 'work';
     else if (watching) scene = watchScene(watching.kind, now - watching.since);
-    else scene = input.music && idle !== 'walk' ? 'guitar' : idle; // music wakes it up too
+    else scene = input.music && pastime !== 'walk' ? 'guitar' : pastime; // music wakes it up too
 
     let category = 'calm';
     if (claude !== 'idle') category = 'claude';
     else if (watching) category = 'watch';
     else if (place.mode !== 'home') category = 'aside';
-    else if (idle === 'walk') category = 'walk';
-    else if (idle === 'sleep' || idle === 'breakfast') category = 'rest';
+    else if (pastime === 'walk') category = 'walk';
+    else if (fishingNow) category = 'fish';
+    else if (SETTLED.has(pastime)) category = 'rest';
+    const flip = scene === 'fish' && leftEdge; // the water is on the outer side
 
     // The window under the pet moved or closed: fall.
     if (plan?.ledge) {
@@ -157,9 +174,9 @@ function createBrain({ rng = Math.random } = {}) {
         };
       }
       plan = null;
-      return { hidden: false, ...pos, scene, flip: false, wait: FRAME };
+      return { hidden: false, ...pos, scene, flip, wait: FRAME };
     }
-    return { hidden: false, ...pos, scene, flip: false, wait: IDLE_WAIT };
+    return { hidden: false, ...pos, scene, flip, wait: IDLE_WAIT };
   }
 
   return { tick, drop };

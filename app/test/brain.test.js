@@ -151,3 +151,37 @@ test('it swipes at a cursor that comes near, rarely, and never while busy', () =
   run(brain, { cursor: far }, 17000, 20000);
   assert.strictEqual(brain.tick({ ...base, cursor: near, claude: 'work', now: 6 * MIN }).scene, 'work');
 });
+
+test('it fishes from the nearer side edge, facing the water, and comes back', () => {
+  for (const [x, edge, flip] of [[1400, areas[0].width - size.width, false], [100, 0, true]]) {
+    const brain = createBrain({ rng: seeded(1) });
+    const over = { home: { x, y: home.y } };
+    run(brain, over, 0, 4000);
+    const there = run(brain, { ...over, idle: 'fish' }, 5000, 20000);
+    assert.ok(names(there).includes('run'));
+    assert.deepStrictEqual([there.at(-1).scene, there.at(-1).x, there.at(-1).flip], ['fish', edge, flip]);
+    const back = run(brain, over, 21000, 40000).at(-1);
+    assert.deepStrictEqual([back.x, back.flip], [x, false]);
+  }
+});
+
+test('calm mode and a drag keep it from going fishing; Claude calls it back', () => {
+  const calm = run(createBrain({ rng: seeded(1) }), { idle: 'fish', calm: true }, 0, 60 * 1000);
+  assert.ok(calm.every((f) => f.x === home.x && f.scene !== 'fish' && f.scene !== 'run'));
+
+  const brain = createBrain({ rng: seeded(1) });
+  run(brain, { idle: 'fish' }, 0, 10000);
+  brain.drop({ x: 700, y: home.y }, 11000);
+  const dropped = { idle: 'fish', home: { x: 700, y: home.y } };
+  assert.ok(run(brain, dropped, 11000, 25000).every((f) => f.x === 700));
+  run(brain, { home: dropped.home }, 26000, 27000);
+  assert.strictEqual(run(brain, dropped, 28000, 45000).at(-1).scene, 'fish'); // the next time it does go
+  const working = run(brain, { ...dropped, claude: 'work' }, 46000, 60000).at(-1);
+  assert.deepStrictEqual([working.scene, working.x], ['work', 700]);
+});
+
+test('an activity is not broken off by wandering about or dancing', () => {
+  const frames = run(createBrain({ rng: seeded(7) }), { idle: 'paint' }, 0, 30 * MIN);
+  assert.deepStrictEqual(names(frames), ['paint']);
+  assert.ok(frames.every((f) => f.x === home.x && f.y === home.y));
+});

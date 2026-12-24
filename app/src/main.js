@@ -8,6 +8,7 @@ const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
+const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
 const { createHelpers } = require('./helpers-window');
 const { COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
@@ -115,7 +116,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, festive, color: settings.color, name: settings.name, side: padding().side });
+  win.webContents.send('scene', { scene, flip, festive, color: settings.color, growth: settings.flower.stage, name: settings.name, side: padding().side });
 }
 
 const screenOf = (rect) => {
@@ -175,6 +176,14 @@ function refresh() {
 
   state.blocked = frame.hidden;
   spotNow = frame.hidden ? null : { x: frame.x, y: frame.y };
+  if (frame.scene === 'flower' && !frame.hidden) {
+    const grown = water(settings.flower, new Date(now));
+    if (grown !== settings.flower) {
+      settings.flower = grown;
+      save();
+      if (scene === 'flower') send(); // otherwise the change of scene below sends it
+    }
+  }
   const holidays = isFestive(new Date(now));
   if (frame.scene !== scene || frame.flip !== flip || holidays !== festive) {
     scene = frame.scene;

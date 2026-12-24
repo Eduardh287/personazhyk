@@ -1,11 +1,12 @@
 const fs = require('node:fs');
+const { NEW_FLOWER, checkFlower } = require('./flower');
 
 const COLORS = ['purple', 'teal', 'blue', 'pink'];
 const NAME_MAX = 12;
 
 const DEFAULTS = Object.freeze({
   x: null, y: null, hideOnFullscreen: true, calm: false,
-  color: 'purple', name: '', sound: true, faceit: true,
+  color: 'purple', name: '', sound: true, faceit: true, flower: NEW_FLOWER,
   // Edited by hand only. FACEIT.exe is the file name of the installed FACEIT client.
   faceitProcesses: Object.freeze(['FACEIT.exe']),
 });
@@ -35,6 +36,7 @@ function loadSettings(file) {
     calm: typeof data.calm === 'boolean' ? data.calm : DEFAULTS.calm,
     color: COLORS.includes(data.color) ? data.color : DEFAULTS.color,
     name: cleanName(data.name),
+    flower: checkFlower(data.flower),
     sound: typeof data.sound === 'boolean' ? data.sound : DEFAULTS.sound,
     faceit: typeof data.faceit === 'boolean' ? data.faceit : DEFAULTS.faceit,
     faceitProcesses: Array.isArray(data.faceitProcesses) && data.faceitProcesses.length <= 5
