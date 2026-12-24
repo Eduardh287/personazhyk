@@ -9,7 +9,7 @@ const { readAutostart } = require('./lib/autostart');
 const { findNode } = require('./lib/programs');
 const { isFestive } = require('./lib/schedule');
 const { icoFromPng, shortcutSpec } = require('./lib/shortcut');
-const { createUpdater } = require('./lib/update');
+const { MESSAGES, createUpdater, unfinished } = require('./lib/update');
 const { trayIcon } = require('./tray-icon');
 
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
@@ -18,6 +18,7 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
+  let applying = false;
   let busy = false;
   let lastStatus = '';
   const script = path.join(appDir, 'hook', 'hook.js');
@@ -31,6 +32,9 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     }
   }
 
+  // What is left to do after an update: finish installing, only restart, or nothing.
+  const pending = () => (unfinished(appDir) ? { finishOnRestart: true } : installed);
+
   function snapshot() {
     const { color, name, sound, faceit, calm, hideOnFullscreen, faceitProcesses } = settings();
     return {
@@ -43,6 +47,7 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
       festive: isFestive(new Date()),
       schedule: schedule(),
       hooks: claude(),
+      update: applying ? null : pending(), // mid-install it is not "unfinished" yet
     };
   }
 
@@ -107,18 +112,26 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     },
     async apply() {
       if (!found) throw new Error('Спершу натисніть «Перевірити оновлення».');
-      installed = await createUpdater({ appDir }).apply(found);
+      applying = true;
+      try {
+        installed = await createUpdater({ appDir }).apply(found);
+      } finally {
+        applying = false;
+      }
       found = null;
       return installed;
     },
     restart() {
-      if (!installed) return;
-      if (installed.finishOnRestart) {
+      const todo = pending();
+      if (!todo) return;
+      if (todo.finishOnRestart) {
+        const node = findNode();
+        if (!node) throw new Error(MESSAGES['no-node']);
         const env = { ...process.env };
         delete env.ELECTRON_RUN_AS_NODE;
         const log = path.join(app.getPath('userData'), 'update.log');
         const args = [path.join(__dirname, 'finish-update.js'), String(process.pid), appDir, log];
-        spawn(findNode(), args, { env, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        spawn(node, args, { env, detached: true, stdio: 'ignore', windowsHide: true }).unref();
       } else {
         app.relaunch({ args: [appDir, '--launcher'] });
       }

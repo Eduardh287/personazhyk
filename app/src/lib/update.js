@@ -48,6 +48,28 @@ function electronVersion(lockText) {
   }
 }
 
+// Are the installed packages and Electron behind what the lock file asks for? Read from disk, so
+// an unfinished update is still known after the window or the pet was closed.
+function unfinished(appDir) {
+  const read = (...parts) => fs.readFileSync(path.join(appDir, ...parts), 'utf8');
+  let wanted;
+  try {
+    wanted = Object.entries(JSON.parse(read('package-lock.json')).packages);
+  } catch {
+    return false;
+  }
+  return wanted.some(([key, { version, optional, peer }]) => {
+    if (!key.startsWith('node_modules/') || !version) return false;
+    try {
+      if (JSON.parse(read(key, 'package.json')).version !== version) return true;
+      // The Electron package can be new while the program it downloads is still the old one.
+      return key === 'node_modules/electron' && read(key, 'dist', 'version').trim().replace(/^v/, '') !== version;
+    } catch {
+      return !optional && !peer;
+    }
+  });
+}
+
 // appDir: the app folder. The repository must be the one that holds it at <root>/app.
 function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run }) {
   const root = path.dirname(appDir);
@@ -120,7 +142,7 @@ function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run 
       try {
         await exec(node, [npmCli(node), 'install', '--no-audit', '--no-fund'], appDir, 600000);
       } catch (err) {
-        throw new Refusal('Код оновлено, але npm install не вдався. Виконайте його вручну в теці app.', err.message);
+        throw new Refusal('Код оновлено, але npm install не вдався. Натисніть «Завершити оновлення» або виконайте його вручну в теці app.', err.message);
       }
     }
     return { finishOnRestart: false };
@@ -129,4 +151,4 @@ function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run 
   return { check, apply };
 }
 
-module.exports = { MESSAGES, createUpdater, electronVersion, flagged, run };
+module.exports = { MESSAGES, createUpdater, electronVersion, flagged, run, unfinished };

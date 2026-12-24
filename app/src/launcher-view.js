@@ -105,6 +105,12 @@ function render(next) {
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
   $('faceit-hint').textContent = `Поки запущено ${state.faceitProcesses.join(', ')}, жучок схований і не стежить за вікнами та курсором. Якщо FACEIT лишається в треї після закриття, вийдіть із нього повністю.`;
   renderHours(state.schedule);
+  const { update } = state;
+  $('restart').hidden = !update;
+  $('restart').textContent = update?.finishOnRestart ? 'Завершити оновлення' : 'Перезапустити';
+  $('pending').textContent = !update ? '' : update.finishOnRestart
+    ? 'Оновлення не завершене: пакети чи Electron ще не встановлені. Натисніть «Завершити оновлення»: жучок закриється, встановить їх і відкриється знову (це може тривати кілька хвилин).'
+    : 'Оновлено. Перезапустіть жучка, щоб зміни запрацювали. Якщо hooks підключені, перевірте вкладку Claude після перезапуску.';
   $('hooks-status').textContent = HOOKS[hooks.state];
   $('hooks-file').textContent = `Файл: ${hooks.file}`;
   $('connect').disabled = hooks.state === 'yes' || hooks.state === 'error';
@@ -147,7 +153,8 @@ $('check').addEventListener('click', async () => {
     return;
   }
   if (found.upToDate) {
-    $('update-text').textContent = found.ahead ? 'Нових комітів немає (у вас є власні, яких немає в origin).' : 'У вас найновіша версія.';
+    $('update-text').textContent = found.ahead ? 'Нових комітів немає (у вас є власні, яких немає в origin).'
+      : state.update ? 'Нових комітів немає.' : 'У вас найновіша версія.';
     return;
   }
   const notes = [`Нових комітів: ${found.total}${found.total > found.commits.length ? ` (показано ${found.commits.length})` : ''}. Нічого ще не змінено.`];
@@ -174,10 +181,7 @@ $('apply').addEventListener('click', async () => {
     return;
   }
   $('update-list').hidden = true;
-  $('update-text').textContent = done.finishOnRestart
-    ? 'Код оновлено. Натисніть «Перезапустити»: жучок закриється, встановить новий Electron і відкриється знову.'
-    : 'Оновлено. Перезапустіть жучка, щоб зміни запрацювали. Якщо hooks підключені, перевірте вкладку Claude після перезапуску.';
-  $('restart').hidden = false;
+  $('update-text').textContent = ''; // what is left to do comes with the state
 });
 
 host.onState(render);

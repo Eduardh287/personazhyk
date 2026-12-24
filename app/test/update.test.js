@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { createUpdater, run } = require('../src/lib/update');
+const { createUpdater, run, unfinished } = require('../src/lib/update');
 const { findGit } = require('../src/lib/programs');
 const { finish } = require('../src/finish-update');
 
@@ -73,6 +73,27 @@ test('packages are installed after the merge; a new Electron waits for the resta
   assert.strictEqual(found.electron, true);
   assert.deepStrictEqual(await newer.updater.apply(found), { finishOnRestart: true });
   assert.deepStrictEqual(newer.calls, []);
+});
+
+test('an update left unfinished is seen from the files alone', async () => {
+  const appDir = path.join(dir, 'left');
+  const installed = (version, built = version) => {
+    write(appDir, 'node_modules/electron/package.json', JSON.stringify({ version }));
+    write(appDir, 'node_modules/electron/dist/version', built);
+  };
+  assert.strictEqual(unfinished(appDir), false); // no lock file, nothing to compare with
+  write(appDir, 'package-lock.json', lock('2.0.0'));
+  assert.strictEqual(unfinished(appDir), true); // not installed at all
+  installed('1.0.0');
+  assert.strictEqual(unfinished(appDir), true); // npm install did not run or failed
+  installed('2.0.0', '1.0.0');
+  assert.strictEqual(unfinished(appDir), true); // Electron itself was not downloaded
+  installed('2.0.0');
+  assert.strictEqual(unfinished(appDir), false);
+  write(appDir, 'package-lock.json', JSON.stringify({
+    packages: { '': {}, 'node_modules/other-system': { version: '1.0.0', optional: true } },
+  }));
+  assert.strictEqual(unfinished(appDir), false);
 });
 
 test('local changes, diverged history and a moved origin are refused, nothing is changed', async () => {
