@@ -7,8 +7,9 @@ const ASK_TTL = 60 * 60 * 1000;
 
 function createTracker() {
   // session_id -> { notice: time of a "needs you" notification or null, actors: Map }.
-  // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask, started }.
+  // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask, started, paused }.
   // started is the time of SubagentStart; only those subagents get a helper.
+  // paused: interrupted, so not counted until its next event.
   const sessions = new Map();
 
   function apply(event, now) {
@@ -40,6 +41,11 @@ function createTracker() {
     else if (name === 'Stop' || name === 'StopFailure') {
       session.actors.delete(actor);
       for (const other of session.actors.values()) other.ask = false;
+    } else if (name === 'Interrupt') {
+      // Esc: no Stop follows. Foreground subagents die without SubagentStop, background ones
+      // go on, and we cannot tell which is which.
+      session.actors.delete(actor);
+      for (const other of session.actors.values()) Object.assign(other, { ask: false, paused: true });
     }
   }
 
@@ -57,7 +63,7 @@ function createTracker() {
     prune(now);
     const all = [...sessions.values()];
     if (all.some((s) => s.notice !== null || [...s.actors.values()].some((a) => a.ask))) return 'ask';
-    return all.length > 0 ? 'work' : 'idle';
+    return all.some((s) => [...s.actors.values()].some((a) => !a.paused)) ? 'work' : 'idle';
   }
 
   // agent_id of the running subagents, oldest first.
@@ -65,7 +71,7 @@ function createTracker() {
     prune(now);
     return [...sessions.values()]
       .flatMap((s) => [...s.actors])
-      .filter(([, actor]) => actor.started !== undefined)
+      .filter(([, actor]) => actor.started !== undefined && !actor.paused)
       .sort(([, a], [, b]) => a.started - b.started)
       .map(([id]) => id);
   }

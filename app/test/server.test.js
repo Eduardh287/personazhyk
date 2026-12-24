@@ -7,6 +7,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { MAX_BODY, loadToken, writeServerFile, startServer } = require('../src/lib/server');
 const { WRAPPER } = require('../hook/install');
+const { send } = require('../hook/hook');
 
 const hook = path.join(__dirname, '..', 'hook', 'hook.js');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-server-'));
@@ -109,6 +110,16 @@ test('the hook exits 0 and stays silent when anything is wrong', async () => {
     const result = await runHook(script, serverFile, stdin);
     assert.deepStrictEqual([result.code, result.output], [0, ''], `${script} ${serverFile} ${stdin}`);
   }
+});
+
+test('without a valid port nothing is sent, not even to port 80', async (t) => {
+  const request = t.mock.method(http, 'request');
+  for (const port of [undefined, null, 0, -1, 1.5, 65536, '80']) {
+    const bad = path.join(dir, 'no-port.json');
+    writeServerFile(bad, { port, token });
+    assert.strictEqual(await send({}, bad), false, String(port));
+  }
+  assert.strictEqual(request.mock.callCount(), 0);
 });
 
 test('the hook gives up quickly on a server that never answers', async () => {

@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const EVENTS = [
   'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest',
-  'Notification', 'Stop', 'StopFailure', 'SubagentStart', 'SubagentStop', 'SessionEnd',
+  'Notification', 'Stop', 'StopFailure', 'Interrupt', 'SubagentStart', 'SubagentStop', 'SessionEnd',
 ];
 
 // The script is loaded from inside try/catch: if it is moved or broken, node still exits 0.

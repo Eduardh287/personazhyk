@@ -54,6 +54,25 @@ test('a subagent does not answer the main question and ends with SubagentStop', 
   assert.strictEqual(state(['PreToolUse'], ['SubagentStop']), 'work');
 });
 
+test('an interrupt ends the turn like Stop does', () => {
+  assert.strictEqual(state(['UserPromptSubmit'], ['PreToolUse'], ['PermissionRequest'], ['Interrupt']), 'idle');
+  assert.strictEqual(state(['UserPromptSubmit'], ['PreToolUse'], ['Interrupt']), 'idle');
+  assert.strictEqual(state(['Notification', { notification_type: 'permission_prompt' }], ['Interrupt']), 'idle');
+  assert.strictEqual(state(['PermissionRequest'], ['PreToolUse', { session_id: 'b' }], ['Interrupt']), 'work');
+});
+
+test('an interrupt puts subagents aside until they are heard from again', () => {
+  const sub = { agent_id: 'x' };
+  const stopped = [['UserPromptSubmit'], ['SubagentStart', sub], ['PermissionRequest', sub], ['Interrupt']];
+  assert.strictEqual(state(...stopped), 'idle'); // its SubagentStop may never come
+  assert.deepStrictEqual(run(...stopped).helpers(stopped.length), []);
+  assert.strictEqual(state(...stopped, ['UserPromptSubmit'], ['Stop']), 'idle');
+  // A background subagent survives the interrupt and gets its helper back.
+  const back = [...stopped, ['PostToolUse', sub]];
+  assert.strictEqual(state(...back), 'work');
+  assert.deepStrictEqual(run(...back).helpers(back.length), ['x']);
+});
+
 test('silent sessions expire', () => {
   assert.strictEqual(run(['PreToolUse']).state(WORK_TTL + 1), 'idle');
   assert.strictEqual(run(['PermissionRequest']).state(WORK_TTL + 1), 'ask');

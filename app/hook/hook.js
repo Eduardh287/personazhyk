@@ -24,6 +24,8 @@ function send(event, file, timeout = 500) {
   return new Promise((resolve) => {
     try {
       const { port, token } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      // A quit pet leaves no port, and Node would then send the token to port 80.
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return resolve(false);
       const body = JSON.stringify(event);
       const req = http.request({
         host: '127.0.0.1',
