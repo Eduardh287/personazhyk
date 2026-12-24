@@ -6,7 +6,7 @@ const DEFAULT_LIST = Object.freeze({ games: [] });
 const START = { video: 4000, game: 2000 }; // ms of evidence before the pet reacts
 const GRACE = 60 * 1000; // a pause or a short look elsewhere does not end it
 
-const BROWSERS = ['chrome', 'msedge', 'firefox', 'opera', 'brave', 'vivaldi', '308046b0af4a39cb', 'electron'];
+const BROWSERS = ['chrome', 'msedge', 'firefox', 'opera', 'brave', 'vivaldi', '308046b0af4a39cb'];
 const PLAYERS = ['vlc.exe', 'mpc-hc.exe', 'mpc-hc64.exe', 'mpc-be64.exe', 'mpv.exe', 'potplayermini64.exe'];
 
 const norm = (p) => String(p ?? '').toLowerCase().replace(/\//g, '\\');
