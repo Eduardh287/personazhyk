@@ -5,6 +5,7 @@ const { CELL, GRIDS } = require('./pet');
 const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
+const { activityAt, loadSchedule } = require('./lib/schedule');
 const { loadSettings, saveSettings } = require('./lib/settings');
 const { shouldShow } = require('./lib/visibility');
 const { watchFullscreen } = require('./fullscreen');
@@ -18,6 +19,7 @@ let win;
 let tray;
 let settings;
 let settingsFile;
+let scheduleFile;
 let watcher = null;
 let dragTimer = null;
 let home; // where the pet is
@@ -65,7 +67,7 @@ function keepOnScreen(pos) {
 function refresh() {
   if (!win || win.isDestroyed() || dragTimer) return;
   const state = tracker.state(Date.now());
-  const next = state === 'idle' ? 'stand' : state;
+  const next = state === 'idle' ? activityAt(new Date(), loadSchedule(scheduleFile)) : state;
   if (next === scene) return;
   scene = next;
   showScene();
@@ -235,6 +237,7 @@ if (!app.requestSingleInstanceLock()) {
 
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     settings = loadSettings(settingsFile);
+    scheduleFile = path.join(app.getPath('userData'), 'schedule.json');
 
     ipcMain.on('click-through', (_e, on) => win.setIgnoreMouseEvents(Boolean(on)));
     ipcMain.on('dragging', (_e, on) => setDragging(Boolean(on)));
@@ -242,8 +245,9 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     createTray();
     updateWatcher();
+    refresh();
     listen();
-    setInterval(refresh, 5000); // for what changes without an event: expiry
+    setInterval(refresh, 5000); // for what changes without an event: the clock and expiry
 
     // A monitor was unplugged or its scaling changed.
     const recheck = () => keepOnScreen(settings.x === null ? null : settings);
