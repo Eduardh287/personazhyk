@@ -3,8 +3,8 @@ const { SEAT, DESK, BADGE, progress, gone, bubbleRects, ballAt } = window.Crew;
 const { stepManager } = window.Manager;
 
 const HELPER_CELL = 2; // smaller than the pet and the other sessions' bugs
-const BUSY_MS = 16; // while somebody walks
-const RESTING_MS = 66;
+const BUSY_MS = 33; // while somebody walks
+const RESTING_MS = 100;
 const canvas = document.getElementById('crew');
 const ctx = canvas.getContext('2d');
 let message = { crew: [], desks: [], seats: [], deskSeats: [], badge: 0, extra: 0, from: 0, origin: 0, manager: false };
@@ -19,7 +19,7 @@ const px = (v) => Math.round(v * dpr());
 function place(key, target) {
   const x = message.origin + target;
   const was = places.get(key);
-  const now = was === undefined || Math.abs(x - was) > 400 || Math.abs(x - was) < 1 ? x : was + (x - was) * 0.2;
+  const now = was === undefined || Math.abs(x - was) > 400 || Math.abs(x - was) < 1 ? x : was + (x - was) * 0.35;
   places.set(key, now);
   return now - message.origin;
 }
@@ -47,7 +47,7 @@ function build(now) {
   const ops = [];
   const bottom = canvas.height;
   const scale = cellScale(dpr(), HELPER_CELL);
-  const t = now / 300;
+  const t = Math.round(now / 100) / 3; // ticks of 300 ms with two poses in between
   const tick = Math.floor(t);
   let busy = false;
   const spots = []; // where the manager can stand
@@ -109,7 +109,7 @@ function build(now) {
   if (manager) {
     busy ||= manager.moving || manager.paper;
     addScene(ops, {
-      scene: 'manager', t: now / 160, tick: Math.floor(now / 160), moving: manager.moving, flip: manager.flip,
+      scene: 'manager', t: Math.round(now / 40) / 4, tick: Math.floor(now / 160), moving: manager.moving, flip: manager.flip,
       paper: manager.paper, given: manager.given, scold: manager.action === 'scold', blink: tick % 13 === 0,
     }, px(manager.x - message.origin) - (-3 - GRIDS.manager.x) * cellScale(dpr(), 3), bottom, 3); // as wide as a desk and room for its bubble
   }

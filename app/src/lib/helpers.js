@@ -50,7 +50,7 @@
     const deskSeats = Array.from({ length: wide ? DESKS : 0 }, (_, i) => place(i * DESK.width, DESK.width));
     const badgeAt = place(desks * DESK.width, BADGE);
     const from = edge < 0 ? area.x - (wide ? DESK.width : SEAT.width) : area.x + area.width;
-    const left = Math.max(area.x, Math.min(...seats, ...deskSeats, from));
+    const left = Math.max(area.x, Math.min(...seats, ...deskSeats, from) - SEAT.width); // the manager stands left of a desk
     const right = Math.min(area.x + area.width,
       Math.max(...seats.map((x) => x + SEAT.width), ...deskSeats.map((x) => x + DESK.width), from));
     return {

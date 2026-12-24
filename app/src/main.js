@@ -86,7 +86,10 @@ function padding() {
 function place(pos) {
   placed = padding();
   const { width, height } = sizeOf(scene);
-  win.setBounds({ x: pos.x - placed.side, y: pos.y - placed.top, width: width + 2 * placed.side, height: height + placed.top });
+  const next = { x: pos.x - placed.side, y: pos.y - placed.top, width: width + 2 * placed.side, height: height + placed.top };
+  // Moving a transparent window costs processor time: only when it really goes somewhere.
+  const now = win.getBounds();
+  if (Object.keys(next).some((key) => next[key] !== now[key])) win.setBounds(next);
 }
 
 // The window without the room for the name: everything else thinks in these.

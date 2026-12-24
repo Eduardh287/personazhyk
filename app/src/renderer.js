@@ -39,15 +39,18 @@ function draw() {
 // frame.tick is time counted in ticks, with fractions, so that movements have in-between poses.
 const QUICK = new Set(['run', 'walk', 'butterfly', 'dance', 'energy', 'umbrella', 'catch', 'plane']); // these move faster
 const tickMs = () => (QUICK.has(frame.scene) ? 160 : 300);
-const FRAME_MS = 33;
-const RESTING_MS = 66; // slow scenes need fewer in-between poses
+const FRAME_MS = 40;
+const RESTING_MS = 100; // slow scenes need fewer in-between poses
+const STEPS = 3; // in-between poses per tick: more costs processor time and hardly shows
+let clock = 0; // ticks
 let last = performance.now();
 function animate() {
   const now = performance.now();
-  frame.tick += Math.min(1000, now - last) / tickMs();
+  clock += Math.min(1000, now - last) / tickMs();
+  frame.tick = Math.round(clock * STEPS) / STEPS;
   last = now;
   // A slow bob, up and down about once a second.
-  frame.dy = -0.25 * (1 - Math.cos(Math.PI * frame.tick / 3));
+  frame.dy = -0.25 * Math.round(1 - Math.cos(Math.PI * clock / 3)); // down, half way, up
   draw();
   setTimeout(animate, QUICK.has(frame.scene) || frame.scene === 'celebrate' ? FRAME_MS : RESTING_MS);
 }
@@ -72,7 +75,7 @@ function setScene({ scene, flip, peek = 0, festive, color, growth, name = '', si
   turnTimers.forEach(clearTimeout);
   frame.scene = scene;
   frame.turn = 0;
-  frame.tick = 0; // one-off animations start from the beginning
+  frame.tick = clock = 0; // one-off animations start from the beginning
   if (TURNING.has(scene)) {
     turnTimers = [1, 2].map((turn) => setTimeout(() => {
       frame.turn = turn;
