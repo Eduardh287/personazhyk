@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { EVENTS, install, remove } = require('../hook/install');
+const { EVENTS, install, remove, status } = require('../hook/install');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-install-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -97,4 +97,19 @@ test('the command line works on the given file and rejects unknown options', () 
   assert.strictEqual(cli('install', '--dry-run').status, 1);
   assert.strictEqual(cli('oops', f).status, 1);
   assert.ok(!fs.existsSync(path.join(dir, '.claude')));
+});
+
+test('the status tells connected, outdated and not connected apart, without writing', () => {
+  const f = file();
+  assert.strictEqual(status(f), 'no');
+  assert.ok(!fs.existsSync(f));
+  install(f);
+  assert.strictEqual(status(f), 'yes');
+  install(f, 'node', 'C:\\old\\hook.js');
+  assert.strictEqual(status(f), 'partial');
+  install(f, path.join(dir, 'gone', 'node.exe'));
+  assert.strictEqual(status(f), 'partial');
+  remove(f);
+  assert.strictEqual(status(f), 'no');
+  assert.throws(() => status(file('{')));
 });

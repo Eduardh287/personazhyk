@@ -85,6 +85,26 @@ function editSettings(file, change) {
   return { changed: true, backup };
 }
 
+// Read only. 'yes': every event has our hook and it points at this script and an existing node;
+// 'partial': some of ours are there, but an update or a move left them incomplete; 'no': none.
+function status(file, script = path.join(__dirname, 'hook.js')) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return 'no';
+    throw err;
+  }
+  const settings = text.trim() === '' ? {} : JSON.parse(text.replace(/^\uFEFF/, ''));
+  const ours = (event) => (Array.isArray(settings?.hooks?.[event]) ? settings.hooks[event] : [])
+    .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
+    .filter(isOurs);
+  const same = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(b).toLowerCase();
+  const good = (h) => same(h.args[2], script) && (!path.isAbsolute(h.command) || fs.existsSync(h.command));
+  if (!EVENTS.some((event) => ours(event).length > 0)) return 'no';
+  return EVENTS.every((event) => ours(event).some(good)) ? 'yes' : 'partial';
+}
+
 const install = (file, node = process.execPath, script = path.join(__dirname, 'hook.js')) =>
   editSettings(file, (settings) => withOurs(settings, node, script));
 const remove = (file) => editSettings(file, withoutOurs);
@@ -107,5 +127,5 @@ function main([action, file, ...rest]) {
   }
 }
 
-module.exports = { EVENTS, WRAPPER, install, remove };
+module.exports = { EVENTS, WRAPPER, install, remove, status };
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
