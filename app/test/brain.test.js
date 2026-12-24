@@ -40,14 +40,16 @@ test('a fullscreen video makes it run to the other screen, watch there, and come
   assert.deepStrictEqual([back.at(-1).x, back.at(-1).y], [home.x, home.y]);
 });
 
-test('Claude asking comes before the scene and stays off the game screen', () => {
+test('Claude asking comes before the scene and stays off the game screen if there is another', () => {
   const brain = createBrain({ rng: seeded(1) });
   const over = { watching: { kind: 'game', screen: 0, since: 0 }, full: [true, false] };
   run(brain, over, 0, 4000);
   const asking = run(brain, { ...over, claude: 'ask' }, 4000, 5000).at(-1);
   assert.strictEqual(asking.scene, 'sofaAsk');
   assert.ok(asking.x < 0);
-  assert.ok(run(brain, { ...over, claude: 'ask', full: [true] , areas: [areas[0]] }, 5000, 6000).at(-1).hidden);
+  const alone = run(brain, { ...over, claude: 'ask', full: [true], areas: [areas[0]] }, 5000, 9000).at(-1);
+  assert.ok(!alone.hidden);
+  assert.strictEqual(alone.scene, 'sofaAsk');
 });
 
 test('calm mode never runs or jumps: it just appears where it has to be', () => {

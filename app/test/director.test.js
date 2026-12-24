@@ -15,15 +15,15 @@ test('a video or game sends it to the other screen', () => {
   }
 });
 
-test('with one screen: a corner for a video, hidden for a game', () => {
+test('with one screen: it watches from the corner, video or game', () => {
   const one = (kind) => place({ watching: { kind, screen: 0 }, full: [true] }).mode;
   assert.strictEqual(one('video'), 'corner');
-  assert.strictEqual(one('game'), 'hidden');
+  assert.strictEqual(one('game'), 'corner');
 });
 
-test('it is never on the screen of a fullscreen game, whatever the option says', () => {
+test('with a second screen it is never on the screen of a fullscreen game', () => {
   for (const hideOnFullscreen of [true, false]) {
-    for (const full of [[true, false], [true, true], [true]]) {
+    for (const full of [[true, false], [true, true]]) {
       const p = place({ watching: { kind: 'game', screen: 0 }, full, hideOnFullscreen });
       assert.ok(p.mode === 'hidden' || p.screen !== 0, `${full} ${hideOnFullscreen}`);
     }

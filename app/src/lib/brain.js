@@ -60,9 +60,9 @@ function createBrain({ rng = Math.random } = {}) {
     pos ??= { ...spot };
 
     let scene = 'stand';
-    if (claude === 'ask') scene = watching && place.mode === 'away' ? 'sofaAsk' : 'ask';
+    if (claude === 'ask') scene = watching && place.mode !== 'home' ? 'sofaAsk' : 'ask';
     else if (claude === 'work') scene = 'work';
-    else if (watching) scene = place.mode === 'away' ? watchScene(watching.kind, now - watching.since) : 'stand';
+    else if (watching) scene = watchScene(watching.kind, now - watching.since);
     else scene = idle;
 
     let category = 'calm';

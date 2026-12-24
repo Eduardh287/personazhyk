@@ -3,15 +3,16 @@
 // mode: 'home' (where the user put it), 'away' (watching from another screen),
 // 'corner' (pushed into a corner) or 'hidden'. full: [boolean] per screen.
 function placement({ home, watching, full, hideOnFullscreen }) {
-  // Never over a fullscreen game; over other fullscreen things only if the user allows it.
+  // Never over a fullscreen game while there is another screen; with one screen the small pet
+  // watches from the corner, on top of the video or game. Other fullscreen things follow the option.
   const game = watching?.kind === 'game';
   const blocked = (i) => full[i] && (hideOnFullscreen || (game && i === watching.screen));
   const free = full.map((_, i) => i).filter((i) => !blocked(i) && i !== watching?.screen);
 
   if (watching) {
     if (free.length > 0) return { mode: 'away', screen: free.includes(home) ? home : free[0] };
-    // One screen only: a video leaves a small pet in the corner, a game hides it.
-    if (!game && full.length === 1) return { mode: 'corner', screen: watching.screen };
+    // One screen only: it watches from the corner.
+    if (full.length === 1) return { mode: 'corner', screen: watching.screen };
     return { mode: 'hidden', screen: home };
   }
   if (!blocked(home)) return { mode: 'home', screen: home };
