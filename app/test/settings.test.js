@@ -8,7 +8,7 @@ const { loadSettings, saveSettings } = require('../src/lib/settings');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-test-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const defaults = { x: null, y: null, hideOnFullscreen: true };
+const defaults = { x: null, y: null, hideOnFullscreen: true, calm: false };
 const file = (name, text) => {
   const full = path.join(dir, name);
   fs.writeFileSync(full, text);
@@ -24,12 +24,12 @@ test('missing, corrupt or odd files give defaults', () => {
 
 test('wrong types are replaced field by field', () => {
   const full = file('mixed.json', '{"x": "10", "y": 20, "hideOnFullscreen": "no"}');
-  assert.deepStrictEqual(loadSettings(full), { x: null, y: 20, hideOnFullscreen: true });
+  assert.deepStrictEqual(loadSettings(full), { x: null, y: 20, hideOnFullscreen: true, calm: false });
 });
 
 test('saved settings load back', () => {
   const full = path.join(dir, 'ok.json');
-  const settings = { x: -5, y: 7, hideOnFullscreen: false };
+  const settings = { x: -5, y: 7, hideOnFullscreen: false, calm: true };
   saveSettings(full, settings);
   assert.deepStrictEqual(loadSettings(full), settings);
 });

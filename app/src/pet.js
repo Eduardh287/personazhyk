@@ -311,7 +311,7 @@
       const up = tick % 2 ? -3 : 0;
       return [
         ...sitter({ claws: [-5, -5] }, 0, up), ...sofa(), ...restingPhones(),
-        [18, -8 + up, 1, 12, WOOD_DARK], [19, -8 + up + (tick % 2) * 0.5, 2, 4, '#E24B4A'],
+        [18, -7 + up, 1, 11, WOOD_DARK], [19, -7 + up + (tick % 2) * 0.5, 2, 4, '#E24B4A'],
       ];
     },
     sofaAsk({ tick = 0, blink, turn = 0 }) {

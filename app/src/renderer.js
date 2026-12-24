@@ -2,7 +2,7 @@ const { GRIDS, cellScale, petRects, hitTest } = window.Pet;
 
 const canvas = document.getElementById('pet');
 const ctx = canvas.getContext('2d');
-const frame = { scene: 'stand', tick: 0, turn: 0, dy: 0, blink: false };
+const frame = { scene: 'stand', flip: false, tick: 0, turn: 0, dy: 0, blink: false };
 let scale = 0; // device pixels per cell
 
 function draw() {
@@ -21,20 +21,29 @@ function draw() {
 }
 
 // A slow two-step bob; the faster tick drives typing and other small movements.
-setInterval(() => {
+const QUICK = new Set(['run', 'walk', 'butterfly', 'dance']); // legs move faster in these
+function animate() {
   frame.tick += 1;
   frame.dy = Math.floor(frame.tick / 3) % 2 ? -0.5 : 0;
   draw();
-}, 300);
+  setTimeout(animate, QUICK.has(frame.scene) ? 160 : 300);
+}
+setTimeout(animate, 300);
 
-// When Claude asks, the pet turns round in two steps.
+// When the pet asks or suggests a break, it turns round in two steps.
+const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene(scene) {
-  if (scene === frame.scene) return;
+function setScene({ scene, flip }) {
+  frame.flip = flip;
+  if (scene === frame.scene) {
+    draw();
+    return;
+  }
   turnTimers.forEach(clearTimeout);
   frame.scene = scene;
   frame.turn = 0;
-  if (scene === 'ask') {
+  frame.tick = 0; // one-off animations start from the beginning
+  if (TURNING.has(scene)) {
     turnTimers = [1, 2].map((turn) => setTimeout(() => {
       frame.turn = turn;
       draw();

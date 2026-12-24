@@ -1,6 +1,6 @@
-// A manual "hide" always wins; fullscreen hides only while the option is on.
-function shouldShow({ manualHidden, hideOnFullscreen, fullscreen }) {
-  return !manualHidden && !(hideOnFullscreen && fullscreen);
+// A manual "hide" always wins. blocked: there is no screen the pet may be on (see director.js).
+function shouldShow({ manualHidden, blocked }) {
+  return !manualHidden && !blocked;
 }
 
 module.exports = { shouldShow };

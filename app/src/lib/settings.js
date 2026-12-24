@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 
-const DEFAULTS = Object.freeze({ x: null, y: null, hideOnFullscreen: true });
+const DEFAULTS = Object.freeze({ x: null, y: null, hideOnFullscreen: true, calm: false });
 
 // A missing or damaged file must never stop the app: fall back to defaults field by field.
 function loadSettings(file) {
@@ -15,6 +15,7 @@ function loadSettings(file) {
     y: Number.isFinite(data.y) ? data.y : DEFAULTS.y,
     hideOnFullscreen:
       typeof data.hideOnFullscreen === 'boolean' ? data.hideOnFullscreen : DEFAULTS.hideOnFullscreen,
+    calm: typeof data.calm === 'boolean' ? data.calm : DEFAULTS.calm,
   };
 }
 

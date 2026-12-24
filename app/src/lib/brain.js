@@ -38,7 +38,6 @@ function createBrain({ rng = Math.random } = {}) {
   // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen }
   function tick(input) {
     const { now, claude, idle, watching, full, ledges = [], areas, home, size, calm } = input;
-    pos ??= { ...home };
     nextActivity ??= later(now);
 
     if (claude === 'work') workSince ??= now;
@@ -55,8 +54,10 @@ function createBrain({ rng = Math.random } = {}) {
 
     if (place.mode === 'hidden') {
       plan = null;
-      return { hidden: true, ...pos, scene: 'stand', flip: false, wait: IDLE_WAIT };
+      pos = null; // it comes back where it belongs by then, not across a screen it must avoid
+      return { hidden: true, ...spot, scene: 'stand', flip: false, wait: IDLE_WAIT };
     }
+    pos ??= { ...spot };
 
     let scene = 'stand';
     if (claude === 'ask') scene = watching && place.mode === 'away' ? 'sofaAsk' : 'ask';
@@ -75,10 +76,12 @@ function createBrain({ rng = Math.random } = {}) {
     if (plan?.ledge) {
       const { ledge, x1, x2 } = plan.ledge;
       const floor = motion.floorOf(areas[motion.areaIndex(pos, size, areas)], size);
-      if (pos.y < floor - 2 && !stillThere(ledges, ledge, x1, x2)) {
-        const drop = motion.fall(pos, floor);
-        plan = null;
-        start(now, [drop, motion.stay('look', drop.to, 2000)], { category, spot });
+      if (!stillThere(ledges, ledge, x1, x2)) {
+        plan = null; // on the floor there is nothing to fall from: just go home
+        if (pos.y < floor - 2) {
+          const down = motion.fall(pos, floor);
+          start(now, [down, motion.stay('look', down.to, 2000)], { category, spot });
+        }
       }
     }
     // Something more important came up.
@@ -91,7 +94,7 @@ function createBrain({ rng = Math.random } = {}) {
         else {
           const urgent = category === 'claude' || category === 'watch' || category === 'aside';
           const way = motion.route(pos, spot, { areas, size });
-          start(now, motion.hurry(way, urgent ? 1800 : 6000), { category, spot });
+          start(now, motion.hurry(way, urgent ? 1800 : 6000), { category, spot, roaming: true });
         }
       } else if (!greeted && category === 'calm') {
         start(now, [motion.stay('wave', pos, 2500)], { category, spot });

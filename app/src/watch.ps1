@@ -1,24 +1,44 @@
-# Prints "1" or "0" whenever "does the foreground window cover a whole monitor?" changes.
-# Passive: asks user32 about window geometry only. Exits when stdin closes (parent quit or crashed).
+# Passive watcher. Prints one JSON line whenever something changes:
+#   screens: monitor rectangles and whether something covers each one fully
+#   fg:      executable path of the foreground window's process (nothing else about it) and its monitor
+#   windows: rectangles of normal windows, topmost first (no titles, no contents)
+#   media:   app id and playback type of media sessions that are playing (no titles)
+#   display: does some program ask Windows to keep the screen on (a visible video does)
+# Nothing is logged or stored. Exits when stdin closes (parent quit or crashed).
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 
-public static class Fullscreen {
-  [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+public static class Watch {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; }
+  delegate bool WindowProc(IntPtr hWnd, IntPtr data);
+  delegate bool MonitorProc(IntPtr monitor, IntPtr dc, ref RECT rect, IntPtr data);
 
+  [DllImport("user32.dll")] static extern bool EnumWindows(WindowProc proc, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorProc proc, IntPtr data);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
-  [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hWnd, int flags);
   [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder name, int max);
-  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hWnd);
-  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hWnd, out int pid);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attribute, out RECT value, int size);
+  [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetWindowFlag(IntPtr hWnd, int attribute, out int value, int size);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+  [DllImport("powrprof.dll")] static extern int CallNtPowerInformation(int level, IntPtr input, int inputSize, out uint output, int outputSize);
   [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
@@ -26,40 +46,147 @@ public static class Fullscreen {
   static readonly string[] Shell = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
     "MultitaskingViewFrame", "XamlExplorerHostIslandWindow", "ForegroundStaging" };
 
+  const int GWL_STYLE = -16, GWL_EXSTYLE = -20, WS_CAPTION = 0x00C00000;
+  const int WS_EX_TOPMOST = 0x8, WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x08000000;
+
   public static void Init() {
     try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { }
     SetProcessDPIAware();
   }
 
-  public static bool Check() {
-    IntPtr w = GetForegroundWindow();
-    if (w == IntPtr.Zero || w == GetShellWindow() || w == GetDesktopWindow()) return false;
-    var name = new StringBuilder(256);
-    GetClassName(w, name, name.Capacity);
-    if (Array.IndexOf(Shell, name.ToString()) >= 0) return false;
-    // A maximized window with a title bar is not fullscreen, even with an auto-hidden taskbar.
-    const int GWL_STYLE = -16, WS_CAPTION = 0x00C00000;
-    if (IsZoomed(w) && (GetWindowLong(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION) return false;
-    RECT r;
-    var info = new MONITORINFO();
-    info.Size = Marshal.SizeOf(typeof(MONITORINFO));
-    if (!GetWindowRect(w, out r) || !GetMonitorInfo(MonitorFromWindow(w, 2), ref info)) return false;
-    RECT m = info.Monitor;
-    return r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom;
+  static string Quote(string s) {
+    var b = new StringBuilder("\"");
+    foreach (char c in s) {
+      if (c == '"' || c == '\\') b.Append('\\').Append(c);
+      else if (c < ' ') b.Append(' ');
+      else b.Append(c);
+    }
+    return b.Append('"').ToString();
+  }
+  public static string Text(string s) { return Quote(s); }
+
+  static string Numbers(RECT r) {
+    return string.Format(CultureInfo.InvariantCulture, "{0},{1},{2},{3}", r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+  }
+
+  static string ExePath(IntPtr window) {
+    int pid;
+    GetWindowThreadProcessId(window, out pid);
+    IntPtr process = OpenProcess(0x1000 /* query limited information */, false, pid);
+    if (process == IntPtr.Zero) return "";
+    var path = new StringBuilder(1024);
+    int size = path.Capacity;
+    bool ok = QueryFullProcessImageName(process, 0, path, ref size);
+    CloseHandle(process);
+    return ok ? path.ToString() : "";
+  }
+
+  public static string Look(int ownPid) {
+    var monitors = new List<RECT>();
+    EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT rect, IntPtr data) { monitors.Add(rect); return true; }, IntPtr.Zero);
+    var full = new bool[monitors.Count];
+    var settled = new bool[monitors.Count];
+    var windows = new List<string>();
+    IntPtr foreground = GetForegroundWindow(), shell = GetShellWindow();
+
+    EnumWindows(delegate(IntPtr w, IntPtr data) {
+      if (w == shell || !IsWindowVisible(w) || IsIconic(w)) return true;
+      int pid;
+      GetWindowThreadProcessId(w, out pid);
+      if (pid == ownPid) return true;
+      int cloaked;
+      if (DwmGetWindowFlag(w, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+      int ex = GetWindowLong(w, GWL_EXSTYLE);
+      if ((ex & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0) return true; // overlays
+      var name = new StringBuilder(256);
+      GetClassName(w, name, name.Capacity);
+      if (Array.IndexOf(Shell, name.ToString()) >= 0) return true;
+      RECT r;
+      if (DwmGetWindowAttribute(w, 9 /* visible frame */, out r, Marshal.SizeOf(typeof(RECT))) != 0 && !GetWindowRect(w, out r)) return true;
+      int width = r.Right - r.Left, height = r.Bottom - r.Top;
+      if (width < 120 || height < 80) return true;
+
+      // A maximized window with a title bar is not fullscreen, even with an auto-hidden taskbar.
+      bool captioned = (GetWindowLong(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+      bool zoomed = IsZoomed(w);
+      for (int i = 0; i < monitors.Count; i++) {
+        if (settled[i]) continue;
+        RECT m = monitors[i];
+        RECT outer;
+        bool covers = GetWindowRect(w, out outer) && outer.Left <= m.Left && outer.Top <= m.Top && outer.Right >= m.Right && outer.Bottom >= m.Bottom;
+        if (covers && !(zoomed && captioned)) {
+          // Invisible click catchers are often topmost or layered: trust those only when in front.
+          if (w == foreground || (ex & (WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW)) == 0) full[i] = settled[i] = true;
+          continue;
+        }
+        long overlapW = Math.Min(r.Right, m.Right) - Math.Max(r.Left, m.Left);
+        long overlapH = Math.Min(r.Bottom, m.Bottom) - Math.Max(r.Top, m.Top);
+        bool large = overlapW > 0 && overlapH > 0 && overlapW * overlapH * 100 >= 15L * (m.Right - m.Left) * (m.Bottom - m.Top);
+        if (large && (ex & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) == 0) settled[i] = true;
+      }
+      if ((ex & WS_EX_TOOLWINDOW) == 0 && windows.Count < 40)
+        windows.Add("[" + w.ToInt64() + "," + Numbers(r) + "," + (zoomed ? "1" : "0") + "]");
+      return true;
+    }, IntPtr.Zero);
+
+    var screens = new List<string>();
+    for (int i = 0; i < monitors.Count; i++) screens.Add("[" + Numbers(monitors[i]) + "," + (full[i] ? "1" : "0") + "]");
+
+    string fg = "null";
+    RECT front;
+    if (foreground != IntPtr.Zero && foreground != shell && GetWindowRect(foreground, out front)) {
+      var info = new MONITORINFO();
+      info.Size = Marshal.SizeOf(typeof(MONITORINFO));
+      if (GetMonitorInfo(MonitorFromWindow(foreground, 2), ref info))
+        fg = "[" + Quote(ExePath(foreground)) + "," + Numbers(info.Monitor) + "]";
+    }
+
+    uint state;
+    bool display = CallNtPowerInformation(16 /* SystemExecutionState */, IntPtr.Zero, 0, out state, 4) == 0 && (state & 2) != 0;
+    return "\"screens\":[" + string.Join(",", screens.ToArray()) + "],\"fg\":" + fg +
+      ",\"windows\":[" + string.Join(",", windows.ToArray()) + "],\"display\":" + (display ? "true" : "false");
   }
 }
 '@
 
-[Fullscreen]::Init()
+# Media sessions come from a Windows Runtime API. Without it everything else still works.
+$manager = $null
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $type = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+  })[0]
+  $task = $asTask.MakeGenericMethod($type).Invoke($null, @($type::RequestAsync()))
+  if ($task.Wait(5000)) { $manager = $task.Result }
+} catch {
+  [Console]::Error.WriteLine("media sessions unavailable: $($_.Exception.Message)")
+}
+
+function Get-Playing {
+  if ($null -eq $manager) { return '' }
+  $items = foreach ($session in $manager.GetSessions()) {
+    try {
+      $info = $session.GetPlaybackInfo()
+      if ("$($info.PlaybackStatus)" -eq 'Playing') {
+        "[$([Watch]::Text($session.SourceAppUserModelId)),$([Watch]::Text("$($info.PlaybackType)"))]"
+      }
+    } catch { } # a session may close while being read
+  }
+  return (@($items) -join ',')
+}
+
+[Watch]::Init()
+$ownPid = [int]$env:PET_PID
 $stdin = [Console]::OpenStandardInput()
 $buffer = New-Object byte[] 16
 $read = $stdin.ReadAsync($buffer, 0, $buffer.Length)
-$last = $false
+$last = ''
 while ($true) {
-  $now = [Fullscreen]::Check()
-  if ($now -ne $last) {
-    [Console]::Out.WriteLine([int]$now)
-    $last = $now
+  $line = '{' + [Watch]::Look($ownPid) + ',"media":[' + (Get-Playing) + ']}'
+  if ($line -cne $last) {
+    [Console]::Out.WriteLine($line)
+    $last = $line
   }
   # The wait doubles as the polling interval.
   if ($read.Wait(700)) {

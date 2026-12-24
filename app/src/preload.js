@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('petHost', {
   setClickThrough: (on) => ipcRenderer.send('click-through', Boolean(on)),
   setDragging: (on) => ipcRenderer.send('dragging', Boolean(on)),
-  onScene: (callback) => ipcRenderer.on('scene', (_e, scene) => callback(scene)),
+  onScene: (callback) => ipcRenderer.on('scene', (_e, message) => callback(message)),
   onCrew: (callback) => ipcRenderer.on('crew', (_e, message) => callback(message)),
   onCursor: (callback) => ipcRenderer.on('cursor', (_e, point) => callback(point)),
 });

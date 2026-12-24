@@ -3,30 +3,39 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { CELL, GRIDS } = require('./pet');
 const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
+const { createBrain } = require('./lib/brain');
+const { findLedges } = require('./lib/ledges');
+const { createWatcher, loadGames, musicPlaying } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { activityAt, loadSchedule } = require('./lib/schedule');
 const { createHelpers } = require('./helpers-window');
 const { loadSettings, saveSettings } = require('./lib/settings');
 const { shouldShow } = require('./lib/visibility');
-const { watchFullscreen } = require('./fullscreen');
+const { startWatch } = require('./watch');
 const { trayIcon } = require('./tray-icon');
 
 const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
 const BASE = sizeOf('stand'); // the saved position is the top-left corner of this box
 const tracker = createTracker();
+const brain = createBrain();
+const detector = createWatcher();
 
 let win;
 let tray;
 let settings;
 let settingsFile;
 let scheduleFile;
+let gamesFile;
 let watcher = null;
 let dragTimer = null;
-let home; // where the pet is
+let nextTimer = null;
 let scene = 'stand';
+let flip = false;
 let helpers;
-const state = { manualHidden: false, fullscreen: false };
+let report = null; // the watcher's latest line, in physical pixels
+let files = { at: 0, schedule: null, games: [] }; // the user-editable files, read every few seconds
+const state = { manualHidden: false, blocked: false };
 
 function logError(message) {
   console.error(message);
@@ -50,33 +59,101 @@ function place(pos) {
   win.setBounds({ ...pos, ...sizeOf(scene) });
 }
 
-function workAreas() {
+const below = () => (GRIDS[scene].below ?? 0) * CELL; // what hangs under the ground line
+
+function displays() {
   const primary = screen.getPrimaryDisplay();
-  const others = screen.getAllDisplays().filter((d) => d.id !== primary.id);
-  return [primary, ...others].map((d) => d.workArea);
+  return [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)];
 }
 
-function showScene() {
-  place(sceneBounds(home, BASE, sizeOf(scene), workAreas()));
+const workAreas = () => displays().map((d) => d.workArea);
+
+const homeSpot = () => clampPosition(settings, BASE, workAreas());
+
+// Puts the window of the current scene where the pet is. While it moves it may cross the border
+// between two screens, so only the top is held then.
+function show(pos, moving) {
+  const size = sizeOf(scene);
+  const areas = workAreas();
+  if (moving) {
+    const x = Math.round(pos.x + (BASE.width - size.width) / 2);
+    const top = Math.min(...areas.map((a) => a.y));
+    place({ x, y: Math.max(top, pos.y + BASE.height - size.height + below()) });
+  } else {
+    const bounds = sceneBounds(pos, BASE, size, areas);
+    place({ x: bounds.x, y: bounds.y + below() });
+  }
 }
 
-function keepOnScreen(pos) {
-  home = clampPosition(pos, BASE, workAreas());
-  showScene();
+function send() {
+  win.webContents.send('scene', { scene, flip });
 }
 
-// Picks the scene from what Claude is doing and seats the helpers. Waits while the pet is being dragged.
+const screenOf = (rect) => {
+  const { id } = screen.getDisplayMatching(rect);
+  return Math.max(0, displays().findIndex((d) => d.id === id));
+};
+
+// The watcher speaks physical pixels and its own monitor order.
+function convert(raw) {
+  const dip = (r) => screen.screenToDipRect(null, { x: r.x, y: r.y, width: r.width, height: r.height });
+  const full = workAreas().map(() => false);
+  for (const s of raw.screens) if (s.full) full[screenOf(dip(s))] = true;
+  return {
+    screens: full.map((value) => ({ full: value })),
+    fg: raw.fg ? { exe: raw.fg.exe, screen: screenOf(dip(raw.fg.monitor)) } : { exe: '', screen: 0 },
+    windows: raw.windows.map((w) => ({ ...dip(w), id: w.id, max: w.max })),
+    media: raw.media,
+    display: raw.display,
+  };
+}
+
+function readFiles(now) {
+  if (now - files.at < 5000) return;
+  files = { at: now, schedule: loadSchedule(scheduleFile), games: loadGames(gamesFile) };
+}
+
+// One step of the pet's life: ask the brain, apply the answer, come back when it says.
+// Waits while the pet is being dragged.
 function refresh() {
+  clearTimeout(nextTimer);
   if (!win || win.isDestroyed() || dragTimer) return;
   const now = Date.now();
-  const state = tracker.state(now);
-  const next = state === 'idle' ? activityAt(new Date(now), loadSchedule(scheduleFile)) : state;
-  if (next !== scene) {
-    scene = next;
-    showScene();
-    win.webContents.send('scene', scene);
+  readFiles(now);
+  const areas = workAreas();
+  const seen = report
+    ? convert(report)
+    : { screens: areas.map(() => ({ full: false })), fg: { exe: '', screen: 0 }, windows: [], media: [] };
+  const watching = detector.update(seen, now, files.games);
+  const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
+  const blockedScreens = new Set(full.flatMap((value, i) => (value ? [i] : [])));
+  const frame = brain.tick({
+    now,
+    claude: tracker.state(now),
+    idle: activityAt(new Date(now), files.schedule),
+    watching,
+    full,
+    ledges: findLedges(seen.windows, areas, BASE, blockedScreens),
+    music: musicPlaying(seen),
+    areas,
+    home: homeSpot(),
+    size: BASE,
+    calm: settings.calm,
+    hideOnFullscreen: settings.hideOnFullscreen,
+  });
+
+  state.blocked = frame.hidden;
+  if (frame.scene !== scene || frame.flip !== flip) {
+    scene = frame.scene;
+    flip = frame.flip;
+    send();
   }
-  helpers.update(tracker.helpers(now));
+  if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
+  show(frame, frame.moving);
+  updateVisibility();
+  // A moving pet leaves its helpers where they are until it arrives.
+  if (!frame.moving) helpers.update(tracker.helpers(now));
+  nextTimer = setTimeout(refresh, win.isVisible() ? frame.wait : 1000);
 }
 
 async function listen() {
@@ -105,7 +182,7 @@ async function listen() {
 }
 
 function updateVisibility() {
-  const show = shouldShow({ ...state, hideOnFullscreen: settings.hideOnFullscreen });
+  const show = shouldShow(state);
   if (show === win.isVisible()) return;
   if (show) win.showInactive(); // never take the focus
   else {
@@ -115,22 +192,18 @@ function updateVisibility() {
   helpers?.update(); // they hide and come back with the pet
 }
 
-function updateWatcher() {
-  watcher?.stop();
-  watcher = null;
-  state.fullscreen = false;
-  if (!settings.hideOnFullscreen) return;
+function startWatcher() {
   const failed = (message) => {
     logError(message);
-    state.fullscreen = false; // the pet stays visible
-    updateVisibility();
+    report = null; // the pet stays visible and simply knows nothing about the screens
+    refresh();
   };
   try {
-    watcher = watchFullscreen({
+    watcher = startWatch({
       tempDir: path.join(app.getPath('userData'), 'temp'),
-      onChange: (value) => {
-        state.fullscreen = value;
-        updateVisibility();
+      onReport: (raw) => {
+        report = raw;
+        refresh();
       },
       onError: failed,
     });
@@ -142,6 +215,7 @@ function updateWatcher() {
 function setDragging(on) {
   clearInterval(dragTimer);
   if (on) {
+    clearTimeout(nextTimer); // the user wins over whatever the pet was doing
     const cursor = screen.getCursorScreenPoint();
     const [x, y] = win.getPosition();
     const offset = { x: cursor.x - x, y: cursor.y - y };
@@ -151,9 +225,11 @@ function setDragging(on) {
     }, 16);
   } else if (dragTimer) {
     dragTimer = null;
-    keepOnScreen(homeOf(win.getBounds(), BASE));
+    const bounds = win.getBounds();
+    const home = clampPosition(homeOf({ ...bounds, y: bounds.y - below() }, BASE), BASE, workAreas());
     Object.assign(settings, home);
     save();
+    brain.drop(home, Date.now());
     refresh();
   }
 }
@@ -198,9 +274,12 @@ function createWindow() {
     logError(`renderer gone: ${details.reason}`);
     app.quit();
   });
-  keepOnScreen(settings);
-  win.once('ready-to-show', updateVisibility);
-  win.webContents.on('did-finish-load', () => win.webContents.send('scene', scene));
+  show(homeSpot(), false);
+  win.once('ready-to-show', () => {
+    updateVisibility();
+    refresh();
+  });
+  win.webContents.on('did-finish-load', send);
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -213,6 +292,7 @@ function createTray() {
       click: () => {
         state.manualHidden = !state.manualHidden;
         updateVisibility();
+        refresh();
       },
     },
     {
@@ -222,8 +302,17 @@ function createTray() {
       click: (item) => {
         settings.hideOnFullscreen = item.checked;
         save();
-        updateWatcher();
-        updateVisibility();
+        refresh();
+      },
+    },
+    {
+      label: 'Спокійний режим',
+      type: 'checkbox',
+      checked: settings.calm,
+      click: (item) => {
+        settings.calm = item.checked;
+        save();
+        refresh();
       },
     },
     { type: 'separator' },
@@ -244,6 +333,7 @@ if (!app.requestSingleInstanceLock()) {
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     settings = loadSettings(settingsFile);
     scheduleFile = path.join(app.getPath('userData'), 'schedule.json');
+    gamesFile = path.join(app.getPath('userData'), 'games.json');
 
     ipcMain.on('click-through', (_e, on) => win.setIgnoreMouseEvents(Boolean(on)));
     ipcMain.on('dragging', (_e, on) => setDragging(Boolean(on)));
@@ -256,18 +346,13 @@ if (!app.requestSingleInstanceLock()) {
       onError: logError,
     });
     createTray();
-    updateWatcher();
-    refresh();
+    startWatcher();
     listen();
-    setInterval(refresh, 5000); // for what changes without an event: the clock and expiry
 
-    // A monitor was unplugged or its scaling changed.
-    const recheck = () => {
-      keepOnScreen(settings.x === null ? null : settings);
-      refresh();
-    };
-    screen.on('display-removed', recheck);
-    screen.on('display-metrics-changed', recheck);
+    // A monitor was plugged or unplugged, or its scaling changed (games do that too).
+    screen.on('display-removed', refresh);
+    screen.on('display-added', refresh);
+    screen.on('display-metrics-changed', refresh);
   });
   app.on('will-quit', () => watcher?.stop());
 }
