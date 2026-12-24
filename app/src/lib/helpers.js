@@ -70,7 +70,28 @@
     ];
   }
 
-  const api = { bubbleRects, MAX, SEAT, progress, gone, updateCrew, rowLayout, walkTime };
+  const PLAY_EVERY = 20 * 1000;
+  const PLAY_FOR = 6 * 1000;
+  const FLIGHT = 1000; // ms from one helper to the other
+
+  // Now and then two neighbours who are both at their desks toss a ball.
+  // Returns { x, y, players: [seat, seat] } in CSS px inside the helpers window, or null.
+  function ballAt(crew, seats, now) {
+    if (now % PLAY_EVERY >= PLAY_FOR) return null;
+    const seated = crew.filter((h) => h.left === null && progress(h, now) === 1).sort((a, b) => a.seat - b.seat);
+    if (seated.length < 2) return null;
+    const first = Math.floor(now / PLAY_EVERY) % (seated.length - 1);
+    const [a, b] = [seated[first].seat, seated[first + 1].seat];
+    const t = (now % FLIGHT) / FLIGHT;
+    const p = Math.floor(now / FLIGHT) % 2 ? 1 - t : t; // there and back
+    return {
+      x: Math.round(seats[a] + (seats[b] - seats[a]) * p + SEAT.width / 2 - 3),
+      y: Math.round(38 - 36 * 4 * p * (1 - p)),
+      players: [a, b],
+    };
+  }
+
+  const api = { ballAt, bubbleRects, MAX, SEAT, progress, gone, updateCrew, rowLayout, walkTime };
   if (typeof module !== 'undefined') module.exports = api;
   else window.Crew = api;
 })();

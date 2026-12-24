@@ -116,3 +116,38 @@ test('a game going fullscreen under a perched pet sends it away at once', () => 
   assert.ok(!names(frames).includes('look'));
   assert.ok(frames.filter((f) => f.now >= now + 2000).every((f) => f.x < 0));
 });
+
+const MIN = 60 * 1000;
+
+test('a long wait brings out a letter and a long stretch of work an energy drink', () => {
+  const brain = createBrain({ rng: seeded(1) });
+  const step = (claude, now) => brain.tick({ ...base, claude, now }).scene;
+  assert.strictEqual(step('ask', 0), 'ask');
+  assert.strictEqual(step('ask', 2 * MIN - 1), 'ask');
+  assert.strictEqual(step('ask', 2 * MIN), 'letter');
+  assert.strictEqual(step('work', 3 * MIN), 'work');
+  assert.strictEqual(step('ask', 4 * MIN), 'ask'); // a new question starts over
+  assert.strictEqual(step('work', 62 * MIN), 'work');
+  assert.strictEqual(step('work', 63 * MIN), 'energy'); // an hour since 3 min, the pause to ask counts
+});
+
+test('music brings out the guitar', () => {
+  const brain = createBrain({ rng: seeded(1) });
+  const frames = run(brain, { music: true }, 0, 30000);
+  assert.ok(names(frames).includes('guitar'));
+  assert.strictEqual(run(brain, { music: true, idle: 'sleep' }, 31000, 32000).at(-1).scene, 'guitar');
+  assert.ok(!names(run(brain, {}, 33000, 34000)).includes('guitar'));
+});
+
+test('it swipes at a cursor that comes near, rarely, and never while busy', () => {
+  const far = { x: 0, y: 0 };
+  const near = { x: home.x - 30, y: home.y + 20 };
+  const brain = createBrain({ rng: seeded(1) });
+  run(brain, { cursor: far }, 0, 5000);
+  const caught = brain.tick({ ...base, cursor: near, now: 6000 });
+  assert.deepStrictEqual([caught.scene, caught.flip, caught.x, caught.y], ['catch', true, home.x, home.y]);
+  run(brain, { cursor: far }, 7000, 15000);
+  assert.strictEqual(brain.tick({ ...base, cursor: near, now: 16000 }).scene, 'stand'); // cooling down
+  run(brain, { cursor: far }, 17000, 20000);
+  assert.strictEqual(brain.tick({ ...base, cursor: near, claude: 'work', now: 6 * MIN }).scene, 'work');
+});

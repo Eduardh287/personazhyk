@@ -1,5 +1,5 @@
 const { GRIDS, cellScale, petRects } = window.Pet;
-const { SEAT, progress, gone, bubbleRects } = window.Crew;
+const { SEAT, progress, gone, bubbleRects, ballAt } = window.Crew;
 
 const HELPER_CELL = 2; // smaller than the main pet
 const canvas = document.getElementById('crew');
@@ -37,6 +37,7 @@ function draw() {
   const now = Date.now();
   const scale = cellScale(dpr, HELPER_CELL);
   const tick = Math.floor(now / 300);
+  const ball = ballAt(message.crew, message.seats, now);
   for (const helper of message.crew) {
     if (gone(helper, now)) continue;
     const done = progress(helper, now);
@@ -44,7 +45,7 @@ function draw() {
     const x = Math.round((message.from + (seat - message.from) * done) * dpr);
     if (done === 1 && helper.left === null) {
       drawScene({ scene: 'work', tick: tick + helper.seat * 3 }, x, canvas.height);
-      for (const [bx, by, w, h, color] of bubbleRects(now, helper.seat)) {
+      for (const [bx, by, w, h, color] of ball?.players.includes(helper.seat) ? [] : bubbleRects(now, helper.seat)) {
         const top = canvas.height - GRIDS.work.h * scale;
         fill(x + Math.round((14 + bx) * dpr), top + Math.round((by - 8) * dpr), Math.round(w * dpr), Math.round(h * dpr), color);
       }
@@ -53,6 +54,11 @@ function draw() {
       drawScene({ scene: 'stand', step: tick % 2, dy: tick % 2 ? -0.5 : 0 },
         x + (SEAT.width * dpr - GRIDS.stand.w * scale) / 2, canvas.height);
     }
+  }
+  if (ball) {
+    const px = (v) => Math.round(v * dpr);
+    fill(px(ball.x), px(ball.y), px(6), px(6), '#E24B4A');
+    fill(px(ball.x), px(ball.y + 2), px(6), px(2), '#FFFFFF');
   }
 }
 

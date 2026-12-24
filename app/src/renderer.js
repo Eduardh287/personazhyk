@@ -21,7 +21,7 @@ function draw() {
 }
 
 // A slow two-step bob; the faster tick drives typing and other small movements.
-const QUICK = new Set(['run', 'walk', 'butterfly', 'dance']); // legs move faster in these
+const QUICK = new Set(['run', 'walk', 'butterfly', 'dance', 'energy', 'umbrella', 'catch']); // these move faster
 function animate() {
   frame.tick += 1;
   frame.dy = Math.floor(frame.tick / 3) % 2 ? -0.5 : 0;
@@ -33,8 +33,9 @@ setTimeout(animate, 300);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip }) {
+function setScene({ scene, flip, festive }) {
   frame.flip = flip;
+  frame.festive = festive;
   if (scene === frame.scene) {
     draw();
     return;

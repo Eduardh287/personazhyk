@@ -31,6 +31,9 @@ function activityAt(date, schedule = DEFAULTS) {
   return found ?? CALM[Math.floor(date.getTime() / CALM_MS) % CALM.length];
 }
 
+// Festive dress: all December and the first week of January.
+const isFestive = (date) => date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() <= 7);
+
 // Creates the file on first start and never overwrites it afterwards.
 // A damaged file or field falls back to the default.
 function loadSchedule(file) {
@@ -52,4 +55,4 @@ function loadSchedule(file) {
   ]));
 }
 
-module.exports = { DEFAULTS, CALM, activityAt, loadSchedule };
+module.exports = { DEFAULTS, CALM, activityAt, loadSchedule, isFestive };

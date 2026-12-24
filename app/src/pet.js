@@ -17,6 +17,8 @@
     breakfast: { x: -3, y: -3, w: 24, h: 17 },
     walk: { x: -4, y: -3, w: 26, h: 17 },
     butterfly: { x: -4, y: -7, w: 26, h: 21 },
+    letter: desk, energy: desk, umbrella: desk, guitar: small,
+    catch: { x: -4, y: -3, w: 26, h: 17 },
     run: small, jump: small, wave: small, yawn: small, stretch: small, look: small, sneeze: small,
     dance: small, peek: small,
     celebrate: desk,
@@ -34,6 +36,18 @@
 
   const move = (rects, dx, dy) => rects.map(([x, y, w, h, c]) => [x + dx, y + dy, w, h, c]);
 
+  // Set by petRects for the current frame: festive dress and the step of its blinking lights.
+  let festive = false;
+  let beat = 0;
+
+  const LIGHTS = ['#E24B4A', '#EF9F27', '#5DCAA5', '#85B7EB'];
+  // A Santa hat and a short garland. They belong to the body, so they follow every move.
+  const holiday = () => [
+    [6, -1, 6, 1, '#E24B4A'], [8, -2, 3, 1, '#E24B4A'], [10.5, -2, 1.5, 1.5, '#FFFFFF'], [5, 0, 8, 1, '#FFFFFF'],
+    [2, 7, 14, 0.4, '#1D6B4F'],
+    ...[2.5, 5.5, 8.5, 11.5, 14.5].map((x, i) => [x, 7.3, 1, 1.2, LIGHTS[(i + beat) % LIGHTS.length]]),
+  ];
+
   // The head and body, without legs. face: 'front', 'side' (half turned) or 'back'.
   function body({ face = 'front', blink = false, claws = [0, 0], look = 0 } = {}) {
     const eye = (x) => (blink ? [x, 5 + look, 2, 0.4, EYE] : [x, 4 + look, 1.5, 2.5 - look, EYE]);
@@ -47,6 +61,7 @@
       [2, 1, 14, 10, BODY],
       [0, 6 + claws[0], 2, 2, DARK], [16, 6 + claws[1], 2, 2, DARK],
       ...marks[face],
+      ...(festive ? holiday() : []),
     ];
   }
 
@@ -54,6 +69,8 @@
   const legs = (dy, xs = [3, 6, 11, 14]) => xs.map((x) => [x, 11 + dy, 1, 3 - dy, DARK]);
 
   const CODE = ['#5DCAA5', '#85B7EB', '#EF9F27', '#D3D1C7'];
+
+  const can = (x, y) => [[x, y, 2.5, 3.5, '#1D9E75'], [x, y, 2.5, 0.6, '#B4B2A9'], [x + 0.5, y + 1.5, 1.5, 0.8, '#EF9F27']];
 
   // Third-person view: the laptop and desk are farthest, then the bug, then its chair.
   // turn: 0 = back to the user (working), 1 = half turned, 2 = facing the user (asking).
@@ -66,14 +83,23 @@
       return [1 + (k * 3) % 4, -8 + row * 2, 5 + (k * 7) % 10, 1, CODE[k % CODE.length]];
     });
     const chair = [[4, 8.5, 10, 3.5, '#55544F'], [8, 12, 2, 1, '#2C2C2A'], [5, 13, 8, 1, '#2C2C2A']];
-    const claws = facing ? [0, 0] : [tick % 2, 1 - (tick % 2)];
-    const bug = body({ face: ['back', 'side', 'front'][facing], blink: facing === 2 && blink, claws });
+    // After an hour of work: an energy drink and the shakes.
+    const tired = scene === 'energy';
+    const drinking = tired && tick % 14 < 5;
+    const shake = tired ? (tick % 2 ? 0.4 : -0.4) : 0;
+    const claws = facing ? [0, 0] : [tick % 2, drinking ? -4 : 1 - (tick % 2)];
+    const bug = move(body({ face: ['back', 'side', 'front'][facing], blink: facing === 2 && blink, claws }), shake, 0);
     return [
       [-2, -10, 22, 13, '#888780'], [-1, -9, 20, 11, '#2C2C2A'], ...lines,
       [1, 3, 16, 2, '#B4B2A9'],
       [-3, 5, 24, 2, '#B9771C'], [-2, 7, 1.5, 7, '#7A4A0C'], [18.5, 7, 1.5, 7, '#7A4A0C'],
       ...(facing ? [...chair, ...bug, [6, 11, 1, 2, DARK], [11, 11, 1, 2, DARK]] : [...bug, ...chair]),
       ...(asking && facing === 2 ? question(tick) : []),
+      ...(tired ? [
+        ...can(-2.5, 1.5), [0, 4, 2.5, 1, '#1D9E75'], // an empty one and a crushed one
+        ...(drinking ? can(15.5 + shake, -1) : can(18, 1.5)),
+        ...(tick % 2 ? [[0, 0, 0.6, 2, '#FFFFFF'], [17.5, -3, 0.6, 2, '#FFFFFF']] : [[-1, 2, 0.6, 2, '#FFFFFF'], [18.5, -2, 0.6, 2, '#FFFFFF']]),
+      ] : []),
     ];
   }
 
@@ -215,7 +241,6 @@
     },
     dance({ tick = 0, blink }) {
       const beat = tick % 2;
-      const note = (x, y) => [[x, y + 2, 1.5, 1, DARK], [x + 1, y, 0.5, 2.5, DARK], [x + 1.5, y, 1, 0.5, DARK]];
       const bug = move(body({ blink, claws: beat ? [-4, 0] : [0, -4] }), 0, beat ? -0.5 : 0);
       return [
         ...[3, 6, 11, 14].map((x, i) => [x, beat ? 10.5 : 11, 1, (beat ? 3.5 : 3) - (i % 2 === beat ? 1 : 0), DARK]),
@@ -248,6 +273,71 @@
       return [...legs(hop), ...move(body({ blink, claws: [-5, -5] }), 0, hop), ...confetti];
     },
   };
+
+  // Claude has been waiting for an answer for a while: a letter to read meanwhile.
+  function letter({ tick = 0, dy = 0, blink }) {
+    const line = Math.floor(tick / 4) % 3;
+    return [
+      ...legs(dy), ...move(body({ blink, look: 1, claws: [3, 3] }), 0, dy),
+      ...move([
+        [3.5, 7, 11, 6.5, '#888780'], [4, 7.5, 10, 5.5, WHITE],
+        ...[0, 1, 2].map((i) => [5, 8.5 + i * 1.5, i === line ? 8 : 6, 0.5, i === line ? DARK : '#888780']),
+        [2.5, 9, 2, 2, DARK], [13.5, 9, 2, 2, DARK],
+      ], 0, dy),
+      [-3, 11, 5, 3, '#888780'], [-2.5, 11.5, 4, 2, '#F1EFE8'], [-1, 12, 1, 1, '#E24B4A'], // its envelope
+      ...question(tick),
+    ];
+  }
+
+  // Under its own little rain cloud. solid: leave out the rain, which must not catch the mouse.
+  function umbrella({ tick = 0, dy = 0, blink, solid }) {
+    const drop = (x, y) => [x, y, 0.5, 1.2, '#85B7EB'];
+    const rain = [
+      [2, -9, 13, 2, '#B4B2A9'], [4, -10, 7, 1.5, '#B4B2A9'],
+      ...[-2.5, -1, 18.8, 20].map((x, i) => drop(x, -7 + ((tick * 2 + i * 5) % 20))),
+      ...[3, 6.5, 10, 13.5].map((x, i) => drop(x, -7.4 + ((tick + i) % 2) * 0.6)),
+    ];
+    return [
+      ...legs(dy), ...move(body({ blink, claws: [0, -3] }), 0, dy),
+      [16.7, -3, 0.6, 7, WOOD_DARK],
+      [4, -6, 10, 1.2, '#E24B4A'], [1.5, -4.8, 15, 1.3, '#E24B4A'], [0, -3.5, 18, 1.2, '#E24B4A'],
+      [8, -6, 2, 3.7, '#EF9F27'],
+      ...(solid ? [] : rain),
+    ];
+  }
+
+  // A small note: head, stem and flag.
+  const note = (x, y) => [[x, y + 2, 1.5, 1, DARK], [x + 1, y, 0.5, 2.5, DARK], [x + 1.5, y, 1, 0.5, DARK]];
+
+  function guitar({ tick = 0, dy = 0, blink }) {
+    const strum = tick % 2;
+    return [
+      ...legs(dy), ...move(body({ blink, claws: [2, 0] }), 0, dy),
+      ...move([
+        [3, 6.5, 4, 1, WOOD], [2, 7.5, 6, 4.5, WOOD], [3, 12, 4, 0.5, WOOD], [4, 8.5, 2, 2, EYE],
+        [7.5, 8.5, 3.5, 1.2, WOOD_DARK], [10.5, 7.5, 3, 1.2, WOOD_DARK], [13, 6.5, 3, 1.2, WOOD_DARK],
+        [15.5, 5.5, 2.5, 2, WOOD],
+        [3.5, 7.5 + strum * 2, 2, 1.5, DARK], [13, 7, 1.5, 1.5, DARK], // strumming and fretting claws
+      ], 0, dy),
+      ...(tick % 4 < 2 ? note(0, -2.5) : note(15.5, -3)),
+    ];
+  }
+
+  // Swiping at the mouse cursor with its two front paws in turn. Drawn with the cursor on the right.
+  function grab({ tick = 0, blink }) {
+    const beat = tick % 2;
+    const hop = tick % 4 === 1 ? -1 : 0;
+    const paw = (y, reach) => [
+      [15.5, y + hop, reach, 1.2, DARK], [15.5 + reach, y - 0.8 + hop, 2, 2.8, DARK],
+      [17 + reach, y + hop, 0.8, 1.2, BODY], // the gap between its two fingers
+    ];
+    return [
+      ...legs(hop), ...move(profile({ blink, claws: [-1, -1] }), 0, hop),
+      ...paw(2, beat ? 3.5 : 1.5), ...paw(7, beat ? 1.5 : 3.5),
+    ];
+  }
+
+  const EXTRA = { letter, umbrella, guitar, catch: grab };
 
   const SOFA = '#D4537E';
   const SOFA_DARK = '#8C2F55';
@@ -335,13 +425,15 @@
 
   // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body; flip mirrors the picture.
   function petRects(frame = {}) {
+    festive = Boolean(frame.festive);
+    beat = Math.floor((frame.tick ?? 0) / 3);
     return frame.flip ? mirror(scenery(frame)) : scenery(frame);
   }
 
   function scenery(frame) {
     const { scene = 'stand', dy = 0, blink = false, step } = frame;
-    if (scene === 'work' || scene === 'ask') return atDesk(frame);
-    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene];
+    if (scene === 'work' || scene === 'ask' || scene === 'energy') return atDesk(frame);
+    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene];
     if (special) return special(frame);
     const feet = legs(dy);
     if (step !== undefined) feet.forEach((leg, i) => { if (i % 2 === step) leg[3] -= 1; }); // walking
@@ -349,8 +441,10 @@
   }
 
   // Is the point (in cells) on a painted part of the pet?
-  function hitTest(px, py, frame) {
-    return petRects(frame).some(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
+  // Decorations never catch the mouse, and neither do the paws reaching for it.
+  function hitTest(px, py, frame = {}) {
+    const solid = frame.scene === 'catch' ? { scene: 'stand' } : { ...frame, festive: false, solid: true };
+    return petRects(solid).some(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
   }
 
   const api = { CELL, GRID, GRIDS, cellScale, petRects, hitTest };

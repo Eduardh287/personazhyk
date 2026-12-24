@@ -48,3 +48,8 @@ test('the file is created once and bad fields fall back to the defaults', () => 
     assert.deepStrictEqual(loadSchedule(file), DEFAULTS, text);
   }
 });
+
+test('festive from the first of December to the seventh of January', () => {
+  const on = (m, d) => require('../src/lib/schedule').isFestive(new Date(2026, m - 1, d, 12));
+  assert.deepStrictEqual([on(11, 30), on(12, 1), on(12, 31), on(1, 7), on(1, 8)], [false, true, true, true, false]);
+});

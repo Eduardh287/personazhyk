@@ -31,7 +31,7 @@ test('every scene stays inside its grid, centred on the pet and standing on the 
     assert.strictEqual(grid.y + grid.h, 14 + (grid.below ?? 0), scene);
     for (let tick = 0; tick < 48; tick++) {
       for (const [turn, dy, flip] of [[0, 0, false], [1, -0.5, true], [2, -0.5, false], [2, 0, true]]) {
-        const rects = petRects({ scene, tick, turn, dy, flip, blink: tick % 2 === 0 });
+        const rects = petRects({ scene, tick, turn, dy, flip, blink: tick % 2 === 0, festive: tick % 3 !== 0 });
         assert.ok(rects.length > 0, scene);
         for (const [x, y, w, h, color] of rects) {
           assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= grid.y + grid.h,
@@ -48,4 +48,13 @@ test('flip mirrors the picture around the middle, for the hit test too', () => {
   assert.ok(hitTest(19.5, 11, frame)); // the dog walks ahead
   assert.ok(!hitTest(-1.5, 11, frame));
   assert.ok(hitTest(-1.5, 11, { ...frame, flip: true }));
+});
+
+test('decorations, rain and reaching paws never catch the mouse', () => {
+  assert.ok(petRects({ festive: true }).length > petRects().length);
+  assert.ok(!hitTest(11, -1.2, { scene: 'stand', festive: true })); // the pompom
+  assert.ok(!hitTest(-2.3, -6, { scene: 'umbrella', tick: 0 })); // a falling drop
+  assert.ok(hitTest(2, -3, { scene: 'umbrella' })); // the umbrella itself does
+  assert.ok(!hitTest(19.5, 2, { scene: 'catch', tick: 1 })); // the reaching paw
+  assert.ok(hitTest(9, 6, { scene: 'catch' }));
 });

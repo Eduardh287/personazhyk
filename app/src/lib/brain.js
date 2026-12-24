@@ -10,8 +10,19 @@ const IDLE_WAIT = 1000;
 const PAUSE = [30 * 1000, 100 * 1000]; // between two things the pet does by itself
 const DANCE_EVERY = 45 * 1000;
 const WORTH_CELEBRATING = 10 * 1000;
+const LETTER_AFTER = 2 * 60 * 1000; // waiting for the user's answer
+const ENERGY_AFTER = 60 * 60 * 1000; // working without a break
+const CATCH_EVERY = 5 * 60 * 1000;
+const CATCH_REACH = 70; // px from the pet's home box
 
 const same = (a, b) => a.x === b.x && a.y === b.y;
+
+// Is the cursor close to the pet?
+function isNear(cursor, pos, size) {
+  const dx = Math.max(pos.x - cursor.x, 0, cursor.x - pos.x - size.width);
+  const dy = Math.max(pos.y - cursor.y, 0, cursor.y - pos.y - size.height);
+  return Math.hypot(dx, dy) <= CATCH_REACH;
+}
 
 function createBrain({ rng = Math.random } = {}) {
   let pos = null;
@@ -21,6 +32,9 @@ function createBrain({ rng = Math.random } = {}) {
   let workSince = null;
   let celebrate = false;
   let greeted = false;
+  let askSince = null;
+  let wasNear = false;
+  let nextCatch = 0;
 
   const later = (now) => now + PAUSE[0] + rng() * (PAUSE[1] - PAUSE[0]);
 
@@ -33,11 +47,12 @@ function createBrain({ rng = Math.random } = {}) {
     pos = { ...to };
     plan = null;
     nextActivity = later(now);
+    wasNear = true; // the cursor that dragged it is still there
   }
 
   // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen }
   function tick(input) {
-    const { now, claude, idle, watching, full, ledges = [], areas, home, size, calm } = input;
+    const { now, claude, idle, watching, full, ledges = [], areas, home, size, calm, cursor } = input;
     nextActivity ??= later(now);
 
     if (claude === 'work') workSince ??= now;
@@ -45,6 +60,8 @@ function createBrain({ rng = Math.random } = {}) {
       if (workSince !== null && now - workSince >= WORTH_CELEBRATING) celebrate = true;
       workSince = null;
     }
+    if (claude === 'ask') askSince ??= now;
+    else askSince = null;
 
     const homeScreen = motion.areaIndex(home, size, areas);
     const place = placement({ home: homeScreen, watching, full, hideOnFullscreen: input.hideOnFullscreen });
@@ -60,10 +77,11 @@ function createBrain({ rng = Math.random } = {}) {
     pos ??= { ...spot };
 
     let scene = 'stand';
-    if (claude === 'ask') scene = watching && place.mode !== 'home' ? 'sofaAsk' : 'ask';
-    else if (claude === 'work') scene = 'work';
+    if (claude === 'ask' && now - askSince >= LETTER_AFTER) scene = 'letter';
+    else if (claude === 'ask') scene = watching && place.mode !== 'home' ? 'sofaAsk' : 'ask';
+    else if (claude === 'work') scene = now - workSince >= ENERGY_AFTER ? 'energy' : 'work';
     else if (watching) scene = watchScene(watching.kind, now - watching.since);
-    else scene = idle;
+    else scene = input.music && idle !== 'walk' ? 'guitar' : idle; // music wakes it up too
 
     let category = 'calm';
     if (claude !== 'idle') category = 'claude';
@@ -89,6 +107,14 @@ function createBrain({ rng = Math.random } = {}) {
     }
     // Something more important came up.
     if (plan && (plan.category !== category || !same(plan.spot, spot) || (calm && plan.roaming))) plan = null;
+
+    // The cursor came close while there is nothing to do: swipe at it, now and then.
+    const near = Boolean(cursor) && isNear(cursor, pos, size);
+    if (!plan && greeted && near && !wasNear && category === 'calm' && same(pos, spot) && now >= nextCatch) {
+      nextCatch = now + CATCH_EVERY;
+      start(now, [motion.stay('catch', pos, 3500, cursor.x < pos.x + size.width / 2)], { category, spot });
+    }
+    wasNear = near;
 
     if (!plan) {
       const walking = category === 'walk' && !calm;
@@ -139,4 +165,4 @@ function createBrain({ rng = Math.random } = {}) {
   return { tick, drop };
 }
 
-module.exports = { createBrain };
+module.exports = { createBrain, isNear };

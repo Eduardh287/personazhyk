@@ -3,12 +3,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { CELL, GRIDS } = require('./pet');
 const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
-const { createBrain } = require('./lib/brain');
+const { createBrain, isNear } = require('./lib/brain');
 const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
-const { activityAt, loadSchedule } = require('./lib/schedule');
+const { activityAt, loadSchedule, isFestive } = require('./lib/schedule');
 const { createHelpers } = require('./helpers-window');
 const { loadSettings, saveSettings } = require('./lib/settings');
 const { shouldShow } = require('./lib/visibility');
@@ -32,6 +32,9 @@ let dragTimer = null;
 let nextTimer = null;
 let scene = 'stand';
 let flip = false;
+let festive = isFestive(new Date());
+let spotNow = null; // where the brain last put the pet's home box
+let cursorNear = false;
 let helpers;
 let report = null; // the watcher's latest line, in physical pixels
 let files = { at: 0, schedule: null, games: [] }; // the user-editable files, read every few seconds
@@ -86,7 +89,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip });
+  win.webContents.send('scene', { scene, flip, festive });
 }
 
 const screenOf = (rect) => {
@@ -139,13 +142,17 @@ function refresh() {
     home: homeSpot(),
     size: BASE,
     calm: settings.calm,
+    cursor: screen.getCursorScreenPoint(),
     hideOnFullscreen: settings.hideOnFullscreen,
   });
 
   state.blocked = frame.hidden;
-  if (frame.scene !== scene || frame.flip !== flip) {
+  spotNow = frame.hidden ? null : { x: frame.x, y: frame.y };
+  const holidays = isFestive(new Date(now));
+  if (frame.scene !== scene || frame.flip !== flip || holidays !== festive) {
     scene = frame.scene;
     flip = frame.flip;
+    festive = holidays;
     send();
   }
   if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
@@ -243,6 +250,11 @@ function sendCursor() {
   const cursor = screen.getCursorScreenPoint();
   const { x, y } = win.getContentBounds();
   win.webContents.send('cursor', { x: cursor.x - x, y: cursor.y - y });
+  // Wake the brain as soon as the cursor comes near, instead of at its next slow step.
+  const near = spotNow !== null && isNear(cursor, spotNow, BASE);
+  const arrived = near && !cursorNear;
+  cursorNear = near;
+  if (arrived) refresh();
 }
 
 function createWindow() {

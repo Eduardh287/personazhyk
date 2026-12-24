@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { MAX, SEAT, progress, updateCrew, rowLayout, walkTime, bubbleRects } = require('../src/lib/helpers');
+const { MAX, SEAT, progress, updateCrew, rowLayout, walkTime, bubbleRects, ballAt } = require('../src/lib/helpers');
 const { createTracker, WORK_TTL } = require('../src/lib/states');
 
 const walk = () => 1000;
@@ -76,4 +76,16 @@ test('the tracker lists subagents by agent_id until they stop or expire', () => 
   event('SubagentStart', 1, 'c');
   tracker.apply({ hook_event_name: 'SessionEnd', session_id: 's' }, 2);
   assert.deepStrictEqual(tracker.helpers(3), []);
+});
+
+test('two seated helpers toss a ball now and then', () => {
+  const crew = updateCrew([], ['a', 'b'], 0, walk);
+  const at = (now, list = crew) => ballAt(list, [0, 48, 96], now);
+  assert.strictEqual(at(1000), null); // the second one is still walking
+  assert.strictEqual(at(20000, updateCrew([], ['a'], 0, walk)), null);
+  assert.strictEqual(at(27000), null); // between two games
+  assert.deepStrictEqual(at(20000).players, [0, 1]);
+  assert.strictEqual(at(20000).x, 21);
+  assert.strictEqual(at(21000).x, 69);
+  assert.ok(at(20500).y < at(20000).y);
 });

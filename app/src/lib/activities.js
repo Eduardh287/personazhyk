@@ -8,6 +8,7 @@ const ACTIVITIES = {
   yawn: { weight: 2, moving: false },
   stretch: { weight: 2, moving: false },
   sneeze: { weight: 1, moving: false },
+  rain: { weight: 1, moving: false }, // opens an umbrella under a little cloud
   legs: { weight: 3, moving: true }, // a short stroll to stretch its legs
   bustle: { weight: 2, moving: true },
   butterfly: { weight: 2, moving: true },
@@ -56,6 +57,7 @@ function plan(name, { home, areas, size, rng, ledges = [] }) {
   if (name === 'yawn') return { legs: [stay('yawn', home, 3000)] };
   if (name === 'stretch') return { legs: [stay('stretch', home, 3600)] };
   if (name === 'sneeze') return { legs: [stay('sneeze', home, 2400)] };
+  if (name === 'rain') return { legs: [stay('umbrella', home, 12000)] };
   if (name === 'dance') return { legs: [stay('dance', home, 8000)] };
   if (name === 'legs') return tour([nearby(rng, home, area, size, 300)], SPEED.stroll * 1.5, 'run', ['look', 2500]);
   if (name === 'bustle') {
