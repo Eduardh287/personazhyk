@@ -16,6 +16,14 @@
     work: desk, ask: desk, sleep: desk,
     breakfast: { x: -3, y: -3, w: 24, h: 17 },
     walk: { x: -4, y: -3, w: 26, h: 17 },
+    butterfly: { x: -4, y: -7, w: 26, h: 21 },
+    run: small, jump: small, wave: small, yawn: small, stretch: small, look: small, sneeze: small,
+    dance: small, peek: small,
+    celebrate: desk,
+    // Sitting on a window edge: the legs hang "below" rows under the ground line.
+    perch: { x: 0, y: -3, w: 18, h: 20, below: 3 },
+    film: desk, doze: desk, hide: desk, game: desk, cheer: desk, sofaAsk: desk,
+    break: { x: -8, y: -10, w: 34, h: 24 },
   };
   const GRID = GRIDS.stand;
 
@@ -117,7 +125,7 @@
       const dog = '#C98B4B';
       const ear = '#8A5A2B';
       return [
-        ...lift, ...move(body({ blink }), -4, dy),
+        ...lift, ...move(profile({ blink }), -4, dy),
         ...[0, 1, 2, 3, 4].map((i) => [13.5 + i, 7.5 + i * 0.5, 1.2, 0.6, '#E24B4A']), // leash
         [14.5, 9 + step * 0.5, 1, 2, ear], // wagging tail
         [15, 10, 5, 2.5, dog], [15.5 + step, 12.5, 1, 1.5, ear], [18.5 - step, 12.5, 1, 1.5, ear],
@@ -149,11 +157,192 @@
     },
   };
 
-  // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body.
+  // Mirrors the picture around the pet's middle (x = 9), which every grid is centred on.
+  const mirror = (rects) => rects.map(([x, y, w, h, c]) => [Math.round((18 - x - w) * 100) / 100, y, w, h, c]);
+
+  // Half turned, looking right (the 'side' face looks left).
+  const profile = (options) => mirror(body({ ...options, face: 'side' }));
+
+  const open = (x, y) => [[x, y, 3, 2, EYE], [x + 0.5, y + 1.5, 2, 0.5, '#E24B4A']]; // an open mouth
+
+  // Small things the pet does on its own.
+  const MOVES = {
+    // Drawn facing right.
+    run({ tick = 0, blink }) {
+      const step = tick % 2;
+      const feet = [3, 6, 11, 14].map((x, i) => [x + (i % 2 === step ? 1 : 0), 11, 1, i % 2 === step ? 2 : 3, DARK]);
+      return [...feet, ...move(profile({ blink, claws: [step, 1 - step] }), 0, step ? -0.5 : 0)];
+    },
+    jump({ blink }) {
+      return [
+        ...[3, 6, 11, 14].map((x) => [x, 10, 1, 2, DARK]),
+        ...move(body({ blink, claws: [-4, -4] }), 0, -1),
+      ];
+    },
+    perch({ tick = 0, blink }) {
+      const swing = [0, 0.5, 1, 0.5][tick % 4];
+      return [...body({ blink }), ...[[4, swing], [7, 1 - swing], [10, swing], [13, 1 - swing]]
+        .flatMap(([x, dx]) => [[x, 11, 1, 3, DARK], [x + dx - 0.5, 14, 1, 2.5, DARK]])];
+    },
+    wave({ tick = 0, dy = 0, blink }) {
+      const up = tick % 2 ? -5 : -3;
+      return [...legs(dy), ...move(body({ blink, claws: [0, up] }), 0, dy)];
+    },
+    yawn({ tick = 0, dy = 0 }) {
+      const wide = tick % 10 > 1;
+      return [
+        ...legs(dy), ...move(body({ blink: wide, claws: wide ? [-3, 0] : [0, 0] }), 0, dy),
+        ...(wide ? move(open(7.5, 7.5), 0, dy) : []),
+      ];
+    },
+    stretch({ tick = 0, blink }) {
+      const tall = Math.floor(tick / 3) % 2 === 0;
+      const dy = tall ? -1 : 0.5;
+      return [...legs(dy), ...move(body({ blink: tall || blink, claws: tall ? [-5, -5] : [1, 1] }), 0, dy)];
+    },
+    look({ tick = 0, dy = 0, blink }) {
+      const phase = Math.floor(tick / 4) % 3;
+      const bug = phase === 0 ? body({ blink, face: 'side' }) : phase === 1 ? profile({ blink }) : body({ blink });
+      return [...legs(dy), ...move(bug, 0, dy)];
+    },
+    sneeze({ tick = 0, blink }) {
+      const phase = tick % 8;
+      const dy = phase === 4 ? 1 : 0;
+      return [
+        ...legs(dy), ...move(body({ blink: blink || (phase > 2 && phase < 6) }), 0, dy),
+        ...(phase === 4 || phase === 5 ? [[0, 8, 1, 1, '#85B7EB'], [1.5, 9.5, 1, 1, '#85B7EB'], [17, 8, 1, 1, '#85B7EB']] : []),
+      ];
+    },
+    dance({ tick = 0, blink }) {
+      const beat = tick % 2;
+      const note = (x, y) => [[x, y + 2, 1.5, 1, DARK], [x + 1, y, 0.5, 2.5, DARK], [x + 1.5, y, 1, 0.5, DARK]];
+      const bug = move(body({ blink, claws: beat ? [-4, 0] : [0, -4] }), 0, beat ? -0.5 : 0);
+      return [
+        ...[3, 6, 11, 14].map((x, i) => [x, beat ? 10.5 : 11, 1, (beat ? 3.5 : 3) - (i % 2 === beat ? 1 : 0), DARK]),
+        ...bug, ...(tick % 4 < 2 ? note(0, -2.5) : note(15.5, -3)),
+      ];
+    },
+    // Leaning in from the left edge of the window (mirrored for the right edge).
+    peek({ tick = 0, blink }) {
+      const out = [6, 9, 11, 11, 11, 9, 6, 4][Math.floor(tick / 2) % 8];
+      return move(body({ blink }), out - 16, 0)
+        .filter(([x, , w]) => x + w > 0)
+        .map(([x, y, w, h, c]) => [Math.max(0, x), y, w + Math.min(0, x), h, c]);
+    },
+    butterfly({ tick = 0, blink }) {
+      const step = tick % 2;
+      const flap = step ? 1.5 : 0.5;
+      const y = -5 + [0, 1, 2, 1][tick % 4];
+      return [
+        ...[3, 6, 11, 14].map((x, i) => [x - 4, 11, 1, 3 - (i % 2 === step ? 1 : 0), DARK]),
+        ...move(profile({ blink, look: 0, claws: [0, step ? -3 : -1] }), -4, step ? -0.5 : 0),
+        [18, y, 0.7, 2.5, EYE], [18 - flap * 1.5, y - 0.5, flap * 1.5, 2, '#EF9F27'],
+        [18.7, y - 0.5, flap * 1.5, 2, '#EF9F27'],
+      ];
+    },
+    celebrate({ tick = 0, blink }) {
+      const hop = [0, -2, -3, -2][tick % 4];
+      const colours = ['#E24B4A', '#EF9F27', '#5DCAA5', '#85B7EB', '#D4537E'];
+      const confetti = Array.from({ length: 10 }, (_, i) =>
+        [-2 + (i * 7) % 22, -10 + (tick + i * 5) % 20, 1, 1, colours[i % colours.length]]);
+      return [...legs(hop), ...move(body({ blink, claws: [-5, -5] }), 0, hop), ...confetti];
+    },
+  };
+
+  const SOFA = '#D4537E';
+  const SOFA_DARK = '#8C2F55';
+  const sofa = () => [
+    [-3, 5, 3.5, 8, SOFA_DARK], [17.5, 5, 3.5, 8, SOFA_DARK],
+    [0, 7, 18, 6, SOFA], [0.5, 7.5, 17, 1, '#E2739A'],
+    [-1, 13, 2, 1, EYE], [17, 13, 2, 1, EYE],
+  ];
+  const restingPhones = () => [[-2.5, 2, 3, 0.8, '#B4B2A9'], [-3, 2.5, 1.5, 2.5, '#2C2C2A'], [-0.5, 2.5, 1.5, 2.5, '#2C2C2A']];
+  const phones = () => [[3, -1, 12, 1, '#B4B2A9'], [1, 0, 2, 3, '#B4B2A9'], [15, 0, 2, 3, '#B4B2A9'],
+    [0, 2, 3, 4, '#2C2C2A'], [15, 2, 3, 4, '#2C2C2A']];
+  const blanket = (y, h) => [[2, y, 14, h, '#1D9E75'], [4.5, y, 1.5, h, '#9FE1CB'], [12, y, 1.5, h, '#9FE1CB']];
+  const popcorn = () => [
+    [17.5, 1, 1.5, 1.5, '#FAC775'], [18.8, 0.3, 1.5, 1.5, '#FAC775'], [19.8, 1.2, 1.2, 1.2, '#FAC775'],
+    [17.5, 2, 3.5, 3, '#E24B4A'], [18.7, 2, 1, 3, WHITE],
+  ];
+  // The bug sitting on the sofa, seen from behind, a little higher than usual.
+  const sitter = (options = {}, dx = 0, dy = 0) => move(body({ face: 'back', ...options }), dx, dy - 2);
+
+  // A 3 x 5 pixel font, only for the sign.
+  const LETTERS = {
+    п: '111101101101101', е: '111100111100111', р: '111101111100100',
+    в: '110101110101110', а: '010101111101101', '?': '110001010000010',
+  };
+  const write = (text, x, y, color) => [...text].flatMap((letter, n) => [...LETTERS[letter]]
+    .flatMap((bit, i) => (bit === '1' ? [[x + n * 4 + (i % 3), y + Math.floor(i / 3), 1, 1, color]] : [])));
+
+  // On the sofa while the user watches a video or plays.
+  const WATCH = {
+    film({ tick = 0 }) {
+      const bite = tick % 10 > 6;
+      return [
+        ...sitter({ claws: [0, bite ? -3 : 0] }), ...blanket(4, 4), ...sofa(), ...popcorn(),
+        ...(bite ? [[16.5, 1.5, 1.2, 1.2, '#FAC775']] : []),
+      ];
+    },
+    doze({ tick = 0 }) {
+      const lean = Math.min(3, Math.floor((tick % 40) / 4));
+      return [
+        ...sitter({}, lean * 0.5, lean * 0.5), ...blanket(5, 3), ...sofa(), ...popcorn(),
+        ...(lean === 3 && tick % 12 > 3 ? zed(16, -6) : []),
+        ...(lean === 3 && tick % 12 > 7 ? zed(17.5, -10) : []),
+      ];
+    },
+    hide({ tick = 0 }) {
+      const down = tick % 16 > 3 && tick % 16 < 13;
+      return [
+        ...sitter({}, 0, down ? 4 : 0),
+        ...(down ? [...blanket(1, 7), [3, 0, 2, 2, DARK], [13, 0, 2, 2, DARK]] : blanket(4, 4)),
+        ...sofa(), ...popcorn(),
+      ];
+    },
+    game({ tick = 0 }) {
+      const press = tick % 2;
+      return [
+        ...sitter({ claws: [press, 1 - press] }, 0, Math.floor(tick / 2) % 2 ? 0.5 : 0), ...phones(), ...sofa(),
+        [15.5, 3 + press, 5.5, 3, '#2C2C2A'], [16.5, 4 + press, 1, 1, '#E24B4A'], [19, 4 + press, 1, 1, '#5DCAA5'],
+      ];
+    },
+    cheer({ tick = 0 }) {
+      const up = tick % 2 ? -3 : 0;
+      return [
+        ...sitter({ claws: [-5, -5] }, 0, up), ...sofa(), ...restingPhones(),
+        [18, -8 + up, 1, 12, WOOD_DARK], [19, -8 + up + (tick % 2) * 0.5, 2, 4, '#E24B4A'],
+      ];
+    },
+    sofaAsk({ tick = 0, blink, turn = 0 }) {
+      const front = turn === 2;
+      return [
+        ...sitter({ face: ['back', 'side', 'front'][turn], blink: front && blink }), ...sofa(),
+        ...(turn ? restingPhones() : phones()),
+        ...(front ? question(tick) : []),
+      ];
+    },
+    break({ tick = 0, blink, turn = 0 }) {
+      const front = turn === 2;
+      return [
+        ...sitter({ face: ['back', 'side', 'front'][turn], blink: front && blink }), ...sofa(),
+        ...(turn ? restingPhones() : phones()),
+        ...(front ? [[-8, 4, 34, 9, WOOD_DARK], [-7.5, 4.5, 33, 8, '#FAEEDA'], ...write('перерва?', -6.5, 6, '#412402'),
+          [-4, 3, 2, 2, DARK], [20, 3, 2, 2, DARK]] : []),
+      ];
+    },
+  };
+
+  // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body; flip mirrors the picture.
   function petRects(frame = {}) {
+    return frame.flip ? mirror(scenery(frame)) : scenery(frame);
+  }
+
+  function scenery(frame) {
     const { scene = 'stand', dy = 0, blink = false, step } = frame;
     if (scene === 'work' || scene === 'ask') return atDesk(frame);
-    if (IDLE[scene]) return IDLE[scene](frame);
+    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene];
+    if (special) return special(frame);
     const feet = legs(dy);
     if (step !== undefined) feet.forEach((leg, i) => { if (i % 2 === step) leg[3] -= 1; }); // walking
     return [...feet, ...move(body({ blink }), 0, dy)];

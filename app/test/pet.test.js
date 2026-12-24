@@ -28,10 +28,12 @@ test('the canvas fits the window at every display scaling', () => {
 test('every scene stays inside its grid, centred on the pet and standing on the same ground', () => {
   for (const [scene, grid] of Object.entries(GRIDS)) {
     assert.strictEqual(grid.x + grid.w / 2, 9, scene);
-    assert.strictEqual(grid.y + grid.h, 14, scene);
+    assert.strictEqual(grid.y + grid.h, 14 + (grid.below ?? 0), scene);
     for (let tick = 0; tick < 48; tick++) {
-      for (const [turn, dy] of [[0, 0], [1, -0.5], [2, -0.5]]) {
-        for (const [x, y, w, h, color] of petRects({ scene, tick, turn, dy, blink: tick % 2 === 0 })) {
+      for (const [turn, dy, flip] of [[0, 0, false], [1, -0.5, true], [2, -0.5, false], [2, 0, true]]) {
+        const rects = petRects({ scene, tick, turn, dy, flip, blink: tick % 2 === 0 });
+        assert.ok(rects.length > 0, scene);
+        for (const [x, y, w, h, color] of rects) {
           assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= grid.y + grid.h,
             `${scene} tick ${tick}: ${[x, y, w, h]}`);
           assert.match(color, /^#[0-9A-F]{6}$/i);
@@ -39,4 +41,11 @@ test('every scene stays inside its grid, centred on the pet and standing on the 
       }
     }
   }
+});
+
+test('flip mirrors the picture around the middle, for the hit test too', () => {
+  const frame = { scene: 'walk', tick: 0 };
+  assert.ok(hitTest(19.5, 11, frame)); // the dog walks ahead
+  assert.ok(!hitTest(-1.5, 11, frame));
+  assert.ok(hitTest(-1.5, 11, { ...frame, flip: true }));
 });
