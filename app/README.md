@@ -11,8 +11,8 @@
     npm install
     npm start
 
-`npm install` завантажує Electron (пакет з реєстру npm, а сам виконуваний файл Electron -
-з GitHub). Тести: `npm test`.
+`npm install` завантажує пакети з реєстру npm, а сам виконуваний файл Electron (з GitHub)
+завантажується при першому запуску. Тести: `npm test`.
 
 ## Як вийти
 
