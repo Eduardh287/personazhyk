@@ -83,14 +83,14 @@ function runHook(script, serverFile, input) {
 
 const input = JSON.stringify({
   hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'Bash',
-  tool_input: { command: 'secret' }, cwd: 'C:\\secret', transcript_path: 'secret',
+  tool_input: { command: 'secret' }, cwd: 'C:\\secret\\my-app', transcript_path: 'secret',
 });
 
 test('the hook forwards only the allowed fields, silently', async () => {
   events.length = 0;
   const result = await runHook(hook, file, input);
   assert.deepStrictEqual([result.code, result.output], [0, '']);
-  assert.deepStrictEqual(events, [{ hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'Bash' }]);
+  assert.deepStrictEqual(events, [{ hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'Bash', session_folder: 'my-app' }]); // the folder's name, not its path
 });
 
 test('the hook exits 0 and stays silent when anything is wrong', async () => {

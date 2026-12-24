@@ -11,6 +11,11 @@
     teal: { body: '#2FA89A', dark: '#1C7469', eye: '#0B2F2B' },
     blue: { body: '#4C8FE0', dark: '#2F5FA8', eye: '#10223F' },
     pink: { body: '#F08CBB', dark: '#B14C7E', eye: '#3F1226' },
+    // Only for the bugs of other sessions.
+    orange: { body: '#EC8B3C', dark: '#AD5A17', eye: '#3F1F06' },
+    green: { body: '#6FAE45', dark: '#447528', eye: '#132A08' },
+    yellow: { body: '#E0BB38', dark: '#9C7D14', eye: '#382C04' },
+    red: { body: '#DE625B', dark: '#9E3833', eye: '#380C0A' },
   };
   const swaps = (name) => {
     const to = Object.hasOwn(PALETTES, name) ? PALETTES[name] : PALETTES.purple;
@@ -26,7 +31,7 @@
   const small = { x: 0, y: -3, w: 18, h: 17 };
   const GRIDS = {
     stand: small, coffee: small, read: small,
-    work: desk, ask: desk, sleep: desk,
+    work: desk, ask: desk, sleep: desk, manager: { x: -8, y: -10, w: 34, h: 24 },
     breakfast: { x: -3, y: -3, w: 24, h: 17 },
     walk: { x: -4, y: -3, w: 26, h: 17 },
     butterfly: { x: -4, y: -7, w: 26, h: 21 },
@@ -109,6 +114,41 @@
   const CODE = ['#5DCAA5', '#85B7EB', '#EF9F27', '#D3D1C7'];
 
   const can = (x, y) => [[x, y, 2.5, 3.5, '#1D9E75'], [x, y, 2.5, 0.6, '#B4B2A9'], [x + 0.5, y + 1.5, 1.5, 0.8, '#EF9F27']];
+
+  // The manager: a grey bug in a dark blue jacket and a red tie.
+  const SUIT = { [BODY]: '#A3A19B', [DARK]: '#62605B', [EYE]: '#1E1D1B' };
+  const JACKET = '#23315E';
+  const TIE = '#D62B2B';
+
+  // moving: walking (drawn facing right, mirrored by flip). paper: holds a task sheet; given: 0..1 of
+  // handing it over. scold: waves a claw over a bubble of symbols.
+  function manager({ tick = 0, t = tick, moving, paper, given = 0, scold, blink }) {
+    const step = moving ? swing(t) : 0;
+    const shake = scold ? swing(t) : 0;
+    const claws = [moving ? step : 0, paper ? -1 : scold ? -4 - shake : 0];
+    const front = moving ? 11 : 9; // where the chest is: further right when half turned
+    const bug = (moving ? profile({ blink, claws }) : body({ blink, claws }))
+      .map(([x, y, w, h, c]) => [x, y, w, h, SUIT[c] ?? c]);
+    const coat = [
+      [2, 7, 14, 4, JACKET], [front - 2.5, 7, 5, 1, '#FFFFFF'], [front - 1.5, 8, 3, 1, '#FFFFFF'], [front - 0.5, 9, 1, 0.5, '#FFFFFF'],
+      [front - 0.5, 7, 1, 0.8, TIE], [front - 0.8, 7.8, 1.6, 2.4, TIE], [front - 0.4, 10.2, 0.8, 0.6, TIE],
+    ];
+    const sheet = (x, y) => [[x, y, 5, 6, '#888780'], [x + 0.5, y + 0.5, 4, 5, '#FFFFFF'],
+      ...[1.5, 3, 4.5].map((dy) => [x + 1, y + dy, 3, 0.5, '#888780'])];
+    const bubble = [
+      [8, -10, 13, 7, '#888780'], [8.5, -9.5, 12, 6, '#FFFFFF'], [10, -3, 1.5, 1.5, '#888780'],
+      // # ! *
+      [10, -8, 0.6, 3.5, TIE], [11.6, -8, 0.6, 3.5, TIE], [9.4, -7.2, 3.4, 0.6, TIE], [9.4, -5.8, 3.4, 0.6, TIE],
+      [14.2, -8.5, 0.9, 2.8, JACKET], [14.2, -5, 0.9, 0.9, JACKET],
+      [17.6, -8, 0.6, 3, ASK], [16.4, -6.8, 3, 0.6, ASK], [17, -7.4, 1.8, 1.8, ASK],
+    ];
+    return [
+      ...legs(0).map(([x, y, w, h], i) => [x, y, w, h - (moving ? (i % 2 ? step : 1 - step) : 0), SUIT[DARK]]),
+      ...move([...bug, ...coat], 0, -0.5 * step),
+      ...(paper ? sheet(15.5 + ease(given) * 5, 3.5 - Math.sin(given * Math.PI) * 3 + given * 1.5) : []),
+      ...(scold ? move(bubble, 0, 0.5 - 0.5 * shake) : []),
+    ];
+  }
 
   // Third-person view: the laptop and desk are farthest, then the bug, then its chair.
   // turn: 0 = back to the user (working), 1 = half turned, 2 = facing the user (asking).
@@ -723,6 +763,7 @@
   function scenery(frame) {
     const { scene = 'stand', dy = 0, blink = false, step } = frame;
     if (scene === 'work' || scene === 'ask' || scene === 'energy') return atDesk(frame);
+    if (scene === 'manager') return manager(frame);
     const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene] ?? ACTIVITY[scene];
     if (special) return special(frame);
     const feet = legs(dy);

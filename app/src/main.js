@@ -8,6 +8,7 @@ const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
+const { createRoster } = require('./lib/roster');
 const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
 const { createHelpers } = require('./helpers-window');
@@ -25,6 +26,7 @@ const APP_DIR = path.join(__dirname, '..');
 const LABEL_ROW = 16; // px above the pet for its name
 const tracker = createTracker();
 const brain = createBrain();
+const roster = createRoster();
 const detector = createWatcher();
 
 let win;
@@ -39,6 +41,7 @@ let nextTimer = null;
 let scene = 'stand';
 let flip = false;
 let peek = 0; // which way the video is while it works
+let sessionTag = null; // the session's name over the pet while several sessions are busy
 let festive = isFestive(new Date());
 let spotNow = null; // where the brain last put the pet's home box
 let cursorNear = false;
@@ -71,9 +74,11 @@ function save() {
 }
 
 // The window is the pet's box, plus room for its name when it has one.
+const tag = () => sessionTag ?? settings.name;
+
 function padding() {
-  if (!settings.name) return { top: 0, side: 0 };
-  const wide = [...settings.name].length * 8 + 12;
+  if (!tag()) return { top: 0, side: 0 };
+  const wide = [...tag()].length * 8 + 12;
   return { top: LABEL_ROW, side: Math.max(0, Math.ceil((wide - sizeOf(scene).width) / 2)) };
 }
 
@@ -117,7 +122,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, peek, festive, color: settings.color, growth: settings.flower.stage, name: settings.name, side: padding().side });
+  win.webContents.send('scene', { scene, flip, peek, festive, color: settings.color, growth: settings.flower.stage, name: tag(), side: padding().side });
 }
 
 const screenOf = (rect) => {
@@ -159,9 +164,10 @@ function refresh() {
   const watching = detector.update(seen, now, files.games, settings.browserMedia);
   const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
   const blockedScreens = new Set(full.flatMap((value, i) => (value ? [i] : [])));
+  const crew = roster.update(tracker.active(now), tracker.helpers(now), settings.color);
   const frame = brain.tick({
     now,
-    claude: tracker.state(now),
+    claude: crew.state, // the pet's own session; the others have bugs of their own
     idle: activityAt(new Date(now), files.schedule),
     watching,
     full,
@@ -186,11 +192,12 @@ function refresh() {
     }
   }
   const holidays = isFestive(new Date(now));
-  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive) {
+  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || crew.label !== sessionTag) {
     scene = frame.scene;
     flip = frame.flip;
     peek = frame.peek;
     festive = holidays;
+    sessionTag = crew.label;
     send();
   }
   if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
@@ -199,7 +206,7 @@ function refresh() {
   // A game may be "always on top" too and cover the pet: climb back above it.
   if ((watching || full.some(Boolean)) && win.isVisible()) win.moveTop();
   // A moving pet leaves its helpers where they are until it arrives.
-  if (!frame.moving) helpers.update(tracker.helpers(now));
+  if (!frame.moving) helpers.update(crew);
   // Come back at once when a video or game has been seen for long enough.
   const due = detector.due(now) ?? Infinity;
   nextTimer = setTimeout(refresh, Math.max(16, Math.min(due, win.isVisible() ? frame.wait : 1000)));
@@ -315,7 +322,6 @@ function change(key, value) {
   if (key === 'faceit') checkFaceit();
   if (key === 'color') {
     tray.setImage(trayIcon(settings.color));
-    helpers.update();
   }
   if (key === 'color' || key === 'name') send();
   buildMenu();
@@ -480,7 +486,6 @@ if (!app.requestSingleInstanceLock()) {
         moveTop: () => win.moveTop(),
         getBounds: petBounds,
       }),
-      color: () => settings.color,
       areaOf: (bounds) => screen.getDisplayMatching(bounds).workArea,
       gap: sizeOf('work').width / 2,
       onError: logError,

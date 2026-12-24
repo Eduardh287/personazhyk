@@ -6,7 +6,8 @@ const WORK_TTL = 30 * 60 * 1000;
 const ASK_TTL = 60 * 60 * 1000;
 
 function createTracker() {
-  // session_id -> { notice: time of a "needs you" notification or null, actors: Map }.
+  // session_id -> { notice: time of a "needs you" notification or null, actors: Map,
+  //   since: when it got busy, title, folder: for the label of its bug }.
   // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask, started, paused }.
   // started is the time of SubagentStart; only those subagents get a helper.
   // paused: interrupted, so not counted until its next event.
@@ -19,8 +20,11 @@ function createTracker() {
       sessions.delete(id);
       return;
     }
-    const session = sessions.get(id) ?? { notice: null, actors: new Map() };
+    const session = sessions.get(id) ?? { notice: null, actors: new Map(), since: now };
     sessions.set(id, session);
+    // An event without a title (an older hook) keeps the one already known.
+    if (event.session_title) session.title = event.session_title;
+    if (event.session_folder) session.folder ??= event.session_folder;
     if (name === 'Notification') {
       // Other notifications (idle reminder, login) say nothing about the state.
       if (ASK_NOTIFICATIONS.has(event.notification_type)) session.notice = now;
@@ -59,11 +63,27 @@ function createTracker() {
     }
   }
 
+  const stateOf = (s) => {
+    if (s.notice !== null || [...s.actors.values()].some((a) => a.ask)) return 'ask';
+    return [...s.actors.values()].some((a) => !a.paused) ? 'work' : 'idle';
+  };
+
   function state(now) {
     prune(now);
-    const all = [...sessions.values()];
-    if (all.some((s) => s.notice !== null || [...s.actors.values()].some((a) => a.ask))) return 'ask';
-    return all.some((s) => [...s.actors.values()].some((a) => !a.paused)) ? 'work' : 'idle';
+    const all = [...sessions.values()].map(stateOf);
+    return all.includes('ask') ? 'ask' : all.includes('work') ? 'work' : 'idle';
+  }
+
+  // The sessions that work or wait, the one busy for longest first.
+  function active(now) {
+    prune(now);
+    return [...sessions]
+      .map(([id, s]) => ({
+        id, state: stateOf(s), since: s.since, title: s.title, folder: s.folder,
+        helpers: [...s.actors].filter(([, a]) => a.started !== undefined && !a.paused).map(([key]) => key),
+      }))
+      .filter((s) => s.state !== 'idle')
+      .sort((a, b) => a.since - b.since);
   }
 
   // agent_id of the running subagents, oldest first.
@@ -76,7 +96,7 @@ function createTracker() {
       .map(([id]) => id);
   }
 
-  return { apply, state, helpers };
+  return { apply, state, active, helpers };
 }
 
 module.exports = { createTracker, WORK_TTL, ASK_TTL };
