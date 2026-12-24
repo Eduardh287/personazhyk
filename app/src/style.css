@@ -1,3 +1,9 @@
 html, body { margin: 0; overflow: hidden; background: transparent; }
 /* Anchored to the bottom so the feet stay on the ground at any display scaling. */
 canvas { display: block; position: absolute; left: 0; bottom: 0; touch-action: none; }
+/* The pet's name, right above whatever the pet is doing. */
+#name {
+  position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  padding: 0 5px; border-radius: 7px; background: rgba(255, 255, 255, 0.92); color: #1B1644;
+  font: 600 11px/14px "Segoe UI", sans-serif; user-select: none;
+}

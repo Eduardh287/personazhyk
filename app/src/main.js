@@ -8,15 +8,20 @@ const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
-const { activityAt, loadSchedule, isFestive } = require('./lib/schedule');
+const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
 const { createHelpers } = require('./helpers-window');
-const { loadSettings, saveSettings } = require('./lib/settings');
+const { COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
+const { watchClient } = require('./lib/faceit');
+const { APP_ID, writeAutostart } = require('./lib/autostart');
+const { createLauncher } = require('./launcher');
 const { shouldShow } = require('./lib/visibility');
 const { startWatch } = require('./watch');
 const { trayIcon } = require('./tray-icon');
 
 const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
 const BASE = sizeOf('stand'); // the saved position is the top-left corner of this box
+const APP_DIR = path.join(__dirname, '..');
+const LABEL_ROW = 16; // px above the pet for its name
 const tracker = createTracker();
 const brain = createBrain();
 const detector = createWatcher();
@@ -38,7 +43,13 @@ let cursorNear = false;
 let helpers;
 let report = null; // the watcher's latest line, in physical pixels
 let files = { at: 0, schedule: null, games: [] }; // the user-editable files, read every few seconds
-const state = { manualHidden: false, blocked: false };
+const state = { manualHidden: false, blocked: false, faceit: false };
+let asleep = true; // hidden on purpose: nothing is watched and the cursor is not read
+let cursorTimer = null;
+let faceitWatch = null;
+let launcher;
+let claudeWas = 'idle';
+let placed = { top: 0, side: 0 }; // room around the pet in its window, taken by the name
 
 function logError(message) {
   console.error(message);
@@ -57,9 +68,24 @@ function save() {
   }
 }
 
+// The window is the pet's box, plus room for its name when it has one.
+function padding() {
+  if (!settings.name) return { top: 0, side: 0 };
+  const wide = [...settings.name].length * 8 + 12;
+  return { top: LABEL_ROW, side: Math.max(0, Math.ceil((wide - sizeOf(scene).width) / 2)) };
+}
+
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
 function place(pos) {
-  win.setBounds({ ...pos, ...sizeOf(scene) });
+  placed = padding();
+  const { width, height } = sizeOf(scene);
+  win.setBounds({ x: pos.x - placed.side, y: pos.y - placed.top, width: width + 2 * placed.side, height: height + placed.top });
+}
+
+// The window without the room for the name: everything else thinks in these.
+function petBounds() {
+  const { x, y, width, height } = win.getBounds();
+  return { x: x + placed.side, y: y + placed.top, width: width - 2 * placed.side, height: height - placed.top };
 }
 
 const below = () => (GRIDS[scene].below ?? 0) * CELL; // what hangs under the ground line
@@ -89,7 +115,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, festive });
+  win.webContents.send('scene', { scene, flip, festive, color: settings.color, name: settings.name, side: padding().side });
 }
 
 const screenOf = (rect) => {
@@ -120,7 +146,8 @@ function readFiles(now) {
 // Waits while the pet is being dragged.
 function refresh() {
   clearTimeout(nextTimer);
-  if (!win || win.isDestroyed() || dragTimer) return;
+  if (!win || win.isDestroyed() || dragTimer || asleep) return;
+  hearClaude();
   const now = Date.now();
   readFiles(now);
   const areas = workAreas();
@@ -173,6 +200,7 @@ async function listen() {
       token,
       onEvent: (event) => {
         tracker.apply(event, Date.now());
+        hearClaude();
         refresh();
       },
     });
@@ -199,7 +227,97 @@ function updateVisibility() {
     win.hide();
   }
   helpers?.update(); // they hide and come back with the pet
+  launcher?.statusChanged();
 }
+
+// One soft tone when Claude starts waiting, none while it keeps waiting.
+function hearClaude() {
+  const claude = tracker.state(Date.now());
+  if (claude === claudeWas) return;
+  claudeWas = claude;
+  if (claude === 'ask' && settings.sound && !asleep) win.webContents.send('chime');
+  launcher?.statusChanged();
+}
+
+// Stopped by the user or during FACEIT: hide, and stop watching windows, media and the cursor.
+function applyPause() {
+  const pause = state.manualHidden || state.faceit;
+  if (pause === asleep) {
+    updateVisibility();
+    launcher?.statusChanged();
+    return;
+  }
+  asleep = pause;
+  if (pause) {
+    clearTimeout(nextTimer);
+    clearInterval(cursorTimer);
+    watcher?.stop();
+    watcher = null;
+    report = null;
+    updateVisibility();
+  } else {
+    startWatcher();
+    cursorTimer = setInterval(sendCursor, 50);
+    updateVisibility();
+    refresh();
+  }
+  launcher?.statusChanged();
+}
+
+function setStopped(stopped) {
+  state.manualHidden = stopped;
+  applyPause();
+}
+
+function checkFaceit() {
+  faceitWatch?.stop();
+  faceitWatch = null;
+  if (!settings.faceit) {
+    state.faceit = false;
+    applyPause();
+    return;
+  }
+  faceitWatch = watchClient({
+    names: settings.faceitProcesses,
+    onError: logError,
+    onResult: (running) => {
+      state.faceit = running;
+      applyPause();
+    },
+  });
+}
+
+const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'autostart'];
+
+// One change from the tray or the settings window. Values are checked here.
+function change(key, value) {
+  if (SWITCHES.includes(key) && typeof value === 'boolean') {
+    if (key === 'autostart') writeAutostart(app, process.execPath, APP_DIR, value);
+    else settings[key] = value;
+  } else if (key === 'color' && COLORS.includes(value)) settings.color = value;
+  else if (key === 'name' && typeof value === 'string') settings.name = cleanName(value);
+  else throw new Error(`unknown setting ${String(key).slice(0, 40)}`);
+  if (key !== 'autostart') save();
+  if (key === 'faceit') checkFaceit();
+  if (key === 'color') {
+    tray.setImage(trayIcon(settings.color));
+    helpers.update();
+  }
+  if (key === 'color' || key === 'name') send();
+  buildMenu();
+  refresh();
+}
+
+function setSchedule(data) {
+  saveSchedule(scheduleFile, data);
+  files.at = 0; // read it again at once
+  refresh();
+}
+
+const status = () => ({
+  pet: state.manualHidden ? 'stopped' : state.faceit ? 'faceit' : state.blocked ? 'fullscreen' : 'shown',
+  claude: tracker.state(Date.now()),
+});
 
 function startWatcher() {
   const failed = (message) => {
@@ -226,7 +344,7 @@ function setDragging(on) {
   if (on) {
     clearTimeout(nextTimer); // the user wins over whatever the pet was doing
     const cursor = screen.getCursorScreenPoint();
-    const [x, y] = win.getPosition();
+    const { x, y } = petBounds();
     const offset = { x: cursor.x - x, y: cursor.y - y };
     dragTimer = setInterval(() => {
       const p = screen.getCursorScreenPoint();
@@ -234,7 +352,7 @@ function setDragging(on) {
     }, 16);
   } else if (dragTimer) {
     dragTimer = null;
-    const bounds = win.getBounds();
+    const bounds = petBounds();
     const home = clampPosition(homeOf({ ...bounds, y: bounds.y - below() }, BASE), BASE, workAreas());
     Object.assign(settings, home);
     save();
@@ -277,11 +395,11 @@ function createWindow() {
       nodeIntegration: false,
       spellcheck: false, // the spellchecker would download dictionaries
       devTools: false,
+      autoplayPolicy: 'no-user-gesture-required', // the pet is never clicked before its tone
     },
   });
   win.setAlwaysOnTop(true, 'screen-saver'); // the highest level, above fullscreen windows
   win.setIgnoreMouseEvents(true);
-  const cursorTimer = setInterval(sendCursor, 50);
   win.on('closed', () => clearInterval(cursorTimer));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -290,54 +408,40 @@ function createWindow() {
     app.quit();
   });
   show(homeSpot(), false);
+  // Nothing is shown or watched until it is known that FACEIT is not running.
   win.once('ready-to-show', () => {
-    updateVisibility();
-    refresh();
+    state.faceit = settings.faceit;
+    checkFaceit();
   });
   win.webContents.on('did-finish-load', send);
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
-function createTray() {
-  tray = new Tray(trayIcon());
-  tray.setToolTip('Персонажик');
+function buildMenu() {
+  const toggle = (label, key) => ({ label, type: 'checkbox', checked: settings[key], click: (item) => change(key, item.checked) });
   tray.setContextMenu(Menu.buildFromTemplate([
-    {
-      label: 'Показати / сховати',
-      click: () => {
-        state.manualHidden = !state.manualHidden;
-        updateVisibility();
-        refresh();
-      },
-    },
-    {
-      label: 'Ховати на повному екрані',
-      type: 'checkbox',
-      checked: settings.hideOnFullscreen,
-      click: (item) => {
-        settings.hideOnFullscreen = item.checked;
-        save();
-        refresh();
-      },
-    },
-    {
-      label: 'Спокійний режим',
-      type: 'checkbox',
-      checked: settings.calm,
-      click: (item) => {
-        settings.calm = item.checked;
-        save();
-        refresh();
-      },
-    },
+    { label: 'Налаштування', click: () => launcher.open() },
+    { label: 'Показати / сховати', click: () => setStopped(!state.manualHidden) },
+    toggle('Ховати на повному екрані', 'hideOnFullscreen'),
+    toggle('Спокійний режим', 'calm'),
     { type: 'separator' },
     { label: 'Вийти', click: () => app.quit() },
   ]));
 }
 
+function createTray() {
+  tray = new Tray(trayIcon(settings.color));
+  tray.setToolTip('Персонажик');
+  buildMenu();
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.setAppUserModelId(APP_ID); // also the name of the autostart entry
+  app.on('second-instance', (_e, argv) => {
+    if (argv.includes('--launcher')) app.whenReady().then(() => launcher?.open());
+  });
   app.whenReady().then(() => {
     // The app is local only: refuse every network request and permission.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
@@ -350,24 +454,44 @@ if (!app.requestSingleInstanceLock()) {
     scheduleFile = path.join(app.getPath('userData'), 'schedule.json');
     gamesFile = path.join(app.getPath('userData'), 'games.json');
 
-    ipcMain.on('click-through', (_e, on) => win.setIgnoreMouseEvents(Boolean(on)));
-    ipcMain.on('dragging', (_e, on) => setDragging(Boolean(on)));
+    const fromPet = (e) => e.sender === win.webContents;
+    ipcMain.on('click-through', (e, on) => fromPet(e) && win.setIgnoreMouseEvents(Boolean(on)));
+    ipcMain.on('dragging', (e, on) => fromPet(e) && setDragging(Boolean(on)));
 
     createWindow();
     helpers = createHelpers({
-      pet: () => win,
+      pet: () => ({
+        isDestroyed: () => win.isDestroyed(),
+        isVisible: () => win.isVisible(),
+        moveTop: () => win.moveTop(),
+        getBounds: petBounds,
+      }),
+      color: () => settings.color,
       areaOf: (bounds) => screen.getDisplayMatching(bounds).workArea,
       gap: sizeOf('work').width / 2,
       onError: logError,
     });
     createTray();
-    startWatcher();
+    launcher = createLauncher({
+      appDir: APP_DIR,
+      settings: () => settings,
+      schedule: () => loadSchedule(scheduleFile),
+      status,
+      change,
+      setSchedule,
+      setStopped,
+      logError,
+    });
     listen();
+    if (process.argv.includes('--launcher')) launcher.open();
 
     // A monitor was plugged or unplugged, or its scaling changed (games do that too).
     screen.on('display-removed', refresh);
     screen.on('display-added', refresh);
     screen.on('display-metrics-changed', refresh);
   });
-  app.on('will-quit', () => watcher?.stop());
+  app.on('will-quit', () => {
+    faceitWatch?.stop();
+    watcher?.stop();
+  });
 }

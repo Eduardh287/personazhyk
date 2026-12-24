@@ -1,4 +1,4 @@
-const { GRIDS, cellScale, petRects } = window.Pet;
+const { GRIDS, cellScale, petRects, recolor } = window.Pet;
 const { SEAT, progress, gone, bubbleRects, ballAt } = window.Crew;
 
 const HELPER_CELL = 2; // smaller than the main pet
@@ -17,7 +17,7 @@ function drawScene(frame, left, bottom) {
   const scale = cellScale(window.devicePixelRatio, HELPER_CELL);
   const px = (v, origin) => Math.round((v - origin) * scale);
   const top = bottom - grid.h * scale;
-  for (const [x, y, w, h, color] of petRects(frame)) {
+  for (const [x, y, w, h, color] of petRects({ ...frame, color: message.color })) {
     fill(left + px(x, grid.x), top + px(y, grid.y),
       px(x + w, grid.x) - px(x, grid.x), px(y + h, grid.y) - px(y, grid.y), color);
   }
@@ -47,7 +47,7 @@ function draw() {
       drawScene({ scene: 'work', tick: tick + helper.seat * 3 }, x, canvas.height);
       for (const [bx, by, w, h, color] of ball?.players.includes(helper.seat) ? [] : bubbleRects(now, helper.seat)) {
         const top = canvas.height - GRIDS.work.h * scale;
-        fill(x + Math.round((14 + bx) * dpr), top + Math.round((by - 8) * dpr), Math.round(w * dpr), Math.round(h * dpr), color);
+        fill(x + Math.round((14 + bx) * dpr), top + Math.round((by - 8) * dpr), Math.round(w * dpr), Math.round(h * dpr), recolor(color, message.color));
       }
     } else {
       // Walking: the legs take turns.

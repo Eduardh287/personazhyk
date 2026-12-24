@@ -13,3 +13,7 @@ test('visibility decision for every combination', () => {
 test('leaving fullscreen does not undo a manual hide', () => {
   assert.strictEqual(shouldShow({ manualHidden: true, blocked: false }), false);
 });
+
+test('FACEIT hides the pet whatever else is true', () => {
+  assert.strictEqual(shouldShow({ manualHidden: false, blocked: false, faceit: true }), false);
+});

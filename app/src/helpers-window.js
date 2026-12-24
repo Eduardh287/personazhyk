@@ -4,7 +4,7 @@ const { BrowserWindow } = require('electron');
 const path = require('node:path');
 const { updateCrew, rowLayout, walkTime, progress } = require('./lib/helpers');
 
-function createHelpers({ pet, areaOf, gap, onError }) {
+function createHelpers({ pet, areaOf, gap, color, onError }) {
   let win = null;
   let ready = false; // the page has painted
   let crew = [];
@@ -71,7 +71,7 @@ function createHelpers({ pet, areaOf, gap, onError }) {
     crew = updateCrew(crew, ids, now, (seat) => walkTime(layout, seat));
     if (crew.length === 0) return close();
 
-    message = { crew, seats: layout.seats, from: layout.from };
+    message = { crew, seats: layout.seats, from: layout.from, color: color() };
     if (!win) open(layout.bounds);
     else win.setBounds(layout.bounds);
     send();

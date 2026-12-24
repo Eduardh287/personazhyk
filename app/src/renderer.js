@@ -2,6 +2,7 @@ const { GRIDS, cellScale, petRects, hitTest } = window.Pet;
 
 const canvas = document.getElementById('pet');
 const ctx = canvas.getContext('2d');
+const label = document.getElementById('name');
 const frame = { scene: 'stand', flip: false, tick: 0, turn: 0, dy: 0, blink: false };
 let scale = 0; // device pixels per cell
 
@@ -12,6 +13,7 @@ function draw() {
   canvas.height = GRID.h * scale;
   canvas.style.width = `${canvas.width / window.devicePixelRatio}px`;
   canvas.style.height = `${canvas.height / window.devicePixelRatio}px`;
+  label.style.bottom = canvas.style.height;
   // Round both edges, not width and height, so neighbouring rectangles never leave seams.
   const px = (v, origin) => Math.round((v - origin) * scale);
   for (const [x, y, w, h, color] of petRects(frame)) {
@@ -33,9 +35,13 @@ setTimeout(animate, 300);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, festive }) {
+function setScene({ scene, flip, festive, color, name = '', side = 0 }) {
   frame.flip = flip;
   frame.festive = festive;
+  frame.color = color;
+  label.textContent = name;
+  label.hidden = !name;
+  canvas.style.left = `${side}px`; // the window is wider than the pet when the name is
   if (scene === frame.scene) {
     draw();
     return;
@@ -53,6 +59,26 @@ function setScene({ scene, flip, festive }) {
   draw();
 }
 window.petHost.onScene(setScene);
+
+// Claude is waiting: two soft notes, made on the spot.
+let audio = null;
+function chime() {
+  audio ??= new AudioContext();
+  audio.resume();
+  [660, 880].forEach((pitch, i) => {
+    const start = audio.currentTime + i * 0.16;
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.frequency.value = pitch;
+    volume.gain.setValueAtTime(0.0001, start);
+    volume.gain.exponentialRampToValueAtTime(0.05, start + 0.03);
+    volume.gain.exponentialRampToValueAtTime(0.0001, start + 0.3);
+    tone.connect(volume).connect(audio.destination);
+    tone.start(start);
+    tone.stop(start + 0.32);
+  });
+}
+window.petHost.onChime?.(chime);
 
 function scheduleBlink() {
   setTimeout(() => {

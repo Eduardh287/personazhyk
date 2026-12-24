@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Персонажик</title>
+  <link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+  <nav>
+    <button data-tab="home" class="on">Головна</button>
+    <button data-tab="look">Вигляд</button>
+    <button data-tab="behave">Поведінка</button>
+    <button data-tab="claude">Claude</button>
+  </nav>
+  <main>
+    <section id="home">
+      <h1>Головна</h1>
+      <div class="preview"><span id="preview-name" hidden></span><canvas class="pet"></canvas></div>
+      <p id="status"></p>
+      <div class="buttons">
+        <button id="toggle" class="primary">Зупинити жучка</button>
+        <button id="shortcut">Створити ярлик на робочому столі</button>
+        <button id="quit">Вийти</button>
+      </div>
+      <h2>Оновлення</h2>
+      <div class="buttons">
+        <button id="check">Перевірити оновлення</button>
+        <button id="apply" class="primary" hidden>Встановити оновлення</button>
+        <button id="restart" class="primary" hidden>Перезапустити</button>
+      </div>
+      <p id="update-text"></p>
+      <div id="update-list" hidden>
+        <h3>Нові коміти</h3>
+        <ul id="commits"></ul>
+        <h3>Змінені файли</h3>
+        <ul id="files"></ul>
+      </div>
+    </section>
+
+    <section id="look" hidden>
+      <h1>Вигляд</h1>
+      <div class="preview"><canvas class="pet"></canvas></div>
+      <h2>Колір</h2>
+      <div class="buttons" id="colors">
+        <button data-color="purple"><i class="dot purple"></i>Фіолетовий</button>
+        <button data-color="teal"><i class="dot teal"></i>Бірюзовий</button>
+        <button data-color="blue"><i class="dot blue"></i>Синій</button>
+        <button data-color="pink"><i class="dot pink"></i>Рожевий</button>
+      </div>
+      <h2>Ім'я</h2>
+      <input id="name" type="text" maxlength="12" placeholder="без імені">
+      <p class="hint">До 12 символів. Показується маленьким підписом над жучком.</p>
+    </section>
+
+    <section id="behave" hidden>
+      <h1>Поведінка</h1>
+      <label><input type="checkbox" data-key="autostart">Запускати з Windows</label>
+      <label><input type="checkbox" data-key="sound">Звук, коли Claude чекає</label>
+      <label><input type="checkbox" data-key="faceit">Ховатися під час FACEIT</label>
+      <p class="hint" id="faceit-hint"></p>
+      <label><input type="checkbox" data-key="calm">Спокійний режим (без переміщень)</label>
+      <label><input type="checkbox" data-key="hideOnFullscreen">Ховати на повному екрані</label>
+      <h2>Розклад</h2>
+      <div id="hours"></div>
+      <p class="hint">Проміжок може переходити через північ. Приберіть усі проміжки, щоб вимкнути заняття.</p>
+    </section>
+
+    <section id="claude" hidden>
+      <h1>Claude</h1>
+      <p id="hooks-status"></p>
+      <p class="hint" id="hooks-file"></p>
+      <div class="buttons">
+        <button id="connect" class="primary">Підключити</button>
+        <button id="disconnect">Відключити</button>
+      </div>
+      <p class="hint">Жучок отримує лише назву події, номери сесії та субагента, тип субагента, назву інструмента й тип сповіщення. Перед зміною файлу буде запит підтвердження.</p>
+    </section>
+
+    <p id="message" role="status"></p>
+  </main>
+  <script src="pet.js"></script>
+  <script src="launcher-view.js"></script>
+</body>
+</html>
