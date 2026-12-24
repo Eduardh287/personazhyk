@@ -7,7 +7,8 @@ const ASK_TTL = 60 * 60 * 1000;
 
 function createTracker() {
   // session_id -> { notice: time of a "needs you" notification or null, actors: Map,
-  //   since: when it got busy, title, folder: for the label of its bug }.
+  //   since: when it got busy, title, named (the title is the user's own), folder: for the label
+  //   of its bug }.
   // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask, started, paused }.
   // started is the time of SubagentStart; only those subagents get a helper.
   // paused: interrupted, so not counted until its next event.
@@ -23,7 +24,12 @@ function createTracker() {
     const session = sessions.get(id) ?? { notice: null, actors: new Map(), since: now };
     sessions.set(id, session);
     // An event without a title (an older hook) keeps the one already known.
-    if (event.session_title) session.title = event.session_title;
+    // A title Claude Code made up never replaces the user's own.
+    const made = event.session_title_source === 'ai';
+    if (event.session_title && !(made && session.named)) {
+      session.title = event.session_title;
+      session.named = !made;
+    }
     if (event.session_folder) session.folder ??= event.session_folder;
     if (name === 'Notification') {
       // Other notifications (idle reminder, login) say nothing about the state.

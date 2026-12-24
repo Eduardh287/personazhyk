@@ -26,8 +26,10 @@ test('the title comes from the input, else from the title records of the transcr
     { type: 'custom-title', customTitle: 'Renamed\u0007 now' },
     '{"type":"custom-title","customTi',
   ]);
-  assert.strictEqual(titleFromTranscript(file), 'Renamed now');
-  assert.strictEqual(titleFromTranscript(transcript('b', [{ type: 'ai-title', aiTitle: 'Made up title' }])), 'Made up title');
+  assert.deepStrictEqual(titleFromTranscript(file), { title: 'Renamed now' });
+  const made = transcript('b', [{ type: 'ai-title', aiTitle: 'Made up title' }]);
+  assert.deepStrictEqual(titleFromTranscript(made), { title: 'Made up title', source: 'ai' });
+  assert.strictEqual(describe({ transcript_path: made }).session_title_source, 'ai');
   const event = describe({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, cwd: 'C:\\work\\my-app', prompt: 'SECRET' });
   assert.deepStrictEqual(event, { hook_event_name: 'Stop', session_id: 's', session_title: 'Renamed now', session_folder: 'my-app' });
   assert.strictEqual(describe({ session_title: 'From input', transcript_path: file }).session_title, 'From input');
@@ -39,8 +41,10 @@ test('the title comes from the input, else from the title records of the transcr
 test('a huge transcript is read only at its ends', () => {
   const filler = Array.from({ length: 3 * TAIL / 1000 }, () => ({ type: 'user', message: 'x'.repeat(1000) }));
   const title = (t) => ({ type: 'custom-title', customTitle: t });
-  assert.strictEqual(titleFromTranscript(transcript('end', [title('old'), ...filler, title('new')])), 'new');
-  assert.strictEqual(titleFromTranscript(transcript('start', [title('at the start'), ...filler])), 'at the start');
+  assert.deepStrictEqual(titleFromTranscript(transcript('end', [title('old'), ...filler, title('new')])), { title: 'new' });
+  assert.deepStrictEqual(titleFromTranscript(transcript('start', [title('at the start'), ...filler])), { title: 'at the start' });
+  const later = { type: 'ai-title', aiTitle: 'Made up' };
+  assert.deepStrictEqual(titleFromTranscript(transcript('both', [title('mine'), ...filler, later])), { title: 'mine' });
   assert.strictEqual(titleFromTranscript(transcript('middle', [...filler.slice(0, 100), title('lost'), ...filler])), undefined);
 });
 
@@ -135,4 +139,17 @@ test('the manager is grey in a blue jacket and a red tie, inside its window', ()
       assert.ok(x >= grid.x && x + w <= grid.x + grid.w && y >= grid.y && y + h <= grid.y + grid.h, `${x} ${y}`);
     }
   }
+});
+
+test('a made-up title never replaces the user\'s own', () => {
+  const tracker = createTracker();
+  const event = (now, title, source) => tracker.apply({ session_id: 'a', hook_event_name: 'PreToolUse', session_title: title, session_title_source: source }, now);
+  const label = () => tracker.active(10)[0].title;
+  event(1, 'Made up', 'ai');
+  assert.strictEqual(label(), 'Made up');
+  event(2, 'Mine');
+  event(3, 'Made up again', 'ai');
+  assert.strictEqual(label(), 'Mine');
+  event(4, 'Renamed');
+  assert.strictEqual(label(), 'Renamed');
 });

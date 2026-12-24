@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
-// Only these leave the hook. No prompts, commands, file paths or tool output. The last two are the
-// label of the session's bug: its title, and the name (not the path) of the folder it works in.
+// Only these leave the hook. No prompts, commands, file paths or tool output. The last three are the
+// label of the session's bug: its title ('ai' as its source: Claude Code made it up, the user did
+// not), and the name (not the path) of the folder it works in.
 const FIELDS = ['hook_event_name', 'session_id', 'agent_id', 'agent_type', 'tool_name', 'notification_type',
-  'session_title', 'session_folder'];
+  'session_title', 'session_title_source', 'session_folder'];
 const NAME_MAX = 60;
 
 function pick(input) {
@@ -48,9 +49,10 @@ function titleIn(text) {
       }
     }
   }
-  return found['custom-title'] ?? found['ai-title'];
+  return found;
 }
 
+// { title, source }: source is 'ai' for a made-up title and absent for the user's own. Or undefined.
 function titleFromTranscript(file) {
   let fd;
   try {
@@ -63,8 +65,13 @@ function titleFromTranscript(file) {
       return buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, length, from));
     };
     const length = Math.min(info.size, TAIL);
-    return titleIn(read(info.size - length, length))
-      ?? (info.size > TAIL ? titleIn(read(0, HEAD)) : undefined);
+    const end = titleIn(read(info.size - length, length));
+    // The user's name may be at the start only, with nothing but made-up titles after it.
+    const start = !end['custom-title'] && info.size > TAIL ? titleIn(read(0, HEAD)) : {};
+    const own = end['custom-title'] ?? start['custom-title'];
+    if (own) return { title: own };
+    const made = end['ai-title'] ?? start['ai-title'];
+    return made ? { title: made, source: 'ai' } : undefined;
   } catch {
     return undefined;
   } finally {
@@ -75,9 +82,12 @@ function titleFromTranscript(file) {
 // What is sent to the pet for one hook input.
 function describe(input) {
   const ending = input?.hook_event_name === 'SessionEnd';
+  const given = cleanName(input?.session_title); // the input only ever has the user's own
+  const { title, source } = (ending ? undefined : given ? { title: given } : titleFromTranscript(input?.transcript_path)) ?? {};
   return pick({
     ...input,
-    session_title: ending ? undefined : cleanName(input?.session_title) ?? titleFromTranscript(input?.transcript_path),
+    session_title: title,
+    session_title_source: source,
     session_folder: typeof input?.cwd === 'string' ? cleanName(path.basename(input.cwd)) : undefined,
   });
 }
