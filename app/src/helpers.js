@@ -1,7 +1,7 @@
 const { GRIDS, cellScale, petRects } = window.Pet;
 const { SEAT, progress, gone, bubbleRects } = window.Crew;
 
-const HELPER_CELL = 2; // half the size of the main pet
+const HELPER_CELL = 2; // smaller than the main pet
 const canvas = document.getElementById('crew');
 const ctx = canvas.getContext('2d');
 let message = { crew: [], seats: [], from: 0 };

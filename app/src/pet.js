@@ -5,7 +5,7 @@
   const EYE = '#1B1644';
   const ASK = '#E8890C';
 
-  const CELL = 4; // window size in CSS pixels per grid cell
+  const CELL = 3; // window size in CSS pixels per grid cell
 
   // Visible area of the grid per scene. The ground is always at y = 14 and the middle at x = 9,
   // so the window can be anchored there whatever the scene. The stand grid is the pet's "home" box.
