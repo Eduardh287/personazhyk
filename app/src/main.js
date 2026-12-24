@@ -11,7 +11,7 @@ const { createTracker } = require('./lib/states');
 const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
 const { createHelpers } = require('./helpers-window');
-const { COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
+const { BROWSER_MEDIA, COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
 const { watchClient } = require('./lib/faceit');
 const { APP_ID, writeAutostart } = require('./lib/autostart');
 const { createLauncher } = require('./launcher');
@@ -155,7 +155,7 @@ function refresh() {
   const seen = report
     ? convert(report)
     : { screens: areas.map(() => ({ full: false })), fg: { exe: '', screen: 0 }, windows: [], media: [] };
-  const watching = detector.update(seen, now, files.games);
+  const watching = detector.update(seen, now, files.games, settings.browserMedia);
   const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
   const blockedScreens = new Set(full.flatMap((value, i) => (value ? [i] : [])));
   const frame = brain.tick({
@@ -198,7 +198,9 @@ function refresh() {
   if ((watching || full.some(Boolean)) && win.isVisible()) win.moveTop();
   // A moving pet leaves its helpers where they are until it arrives.
   if (!frame.moving) helpers.update(tracker.helpers(now));
-  nextTimer = setTimeout(refresh, win.isVisible() ? frame.wait : 1000);
+  // Come back at once when a video or game has been seen for long enough.
+  const due = detector.due(now) ?? Infinity;
+  nextTimer = setTimeout(refresh, Math.max(16, Math.min(due, win.isVisible() ? frame.wait : 1000)));
 }
 
 async function listen() {
@@ -304,6 +306,7 @@ function change(key, value) {
     if (key === 'autostart') writeAutostart(app, process.execPath, APP_DIR, value);
     else settings[key] = value;
   } else if (key === 'color' && COLORS.includes(value)) settings.color = value;
+  else if (key === 'browserMedia' && BROWSER_MEDIA.includes(value)) settings.browserMedia = value;
   else if (key === 'name' && typeof value === 'string') settings.name = cleanName(value);
   else throw new Error(`unknown setting ${String(key).slice(0, 40)}`);
   if (key !== 'autostart') save();

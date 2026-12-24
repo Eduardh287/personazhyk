@@ -36,11 +36,11 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
   const pending = () => (unfinished(appDir) ? { finishOnRestart: true } : installed);
 
   function snapshot() {
-    const { color, name, sound, faceit, calm, hideOnFullscreen, faceitProcesses } = settings();
+    const { color, name, browserMedia, sound, faceit, calm, hideOnFullscreen, faceitProcesses } = settings();
     return {
       ...status(),
       settings: {
-        color, name, sound, faceit, calm, hideOnFullscreen,
+        color, name, browserMedia, sound, faceit, calm, hideOnFullscreen,
         autostart: readAutostart(app, process.execPath, appDir),
       },
       faceitProcesses,

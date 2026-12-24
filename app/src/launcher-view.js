@@ -105,6 +105,7 @@ function render(next) {
   $('preview-name').textContent = settings.name;
   $('preview-name').hidden = !settings.name;
   for (const button of all('#colors button')) button.ariaPressed = String(button.dataset.color === settings.color);
+  for (const button of all('#browser button')) button.ariaPressed = String(button.dataset.browser === settings.browserMedia);
   if (document.activeElement !== $('name')) $('name').value = settings.name;
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
   $('faceit-hint').textContent = `Поки запущено ${state.faceitProcesses.join(', ')}, жучок схований і не стежить за вікнами та курсором. Якщо FACEIT лишається в треї після закриття, вийдіть із нього повністю.`;
@@ -135,6 +136,7 @@ for (const id of ['shortcut', 'quit', 'connect', 'disconnect', 'restart']) {
   $(id).addEventListener('click', () => call(host.action(id)));
 }
 for (const button of all('#colors button')) button.addEventListener('click', () => call(host.set('color', button.dataset.color)));
+for (const button of all('#browser button')) button.addEventListener('click', () => call(host.set('browserMedia', button.dataset.browser)));
 $('name').addEventListener('change', async () => {
   await call(host.set('name', $('name').value));
   $('name').blur(); // show the cleaned name

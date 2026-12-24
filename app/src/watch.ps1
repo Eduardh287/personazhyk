@@ -210,7 +210,7 @@ while ($true) {
     $last = $line
   }
   # The wait doubles as the polling interval.
-  if ($read.Wait(700)) {
+  if ($read.Wait(500)) {
     if ($read.Result -eq 0) { break }
     $read = $stdin.ReadAsync($buffer, 0, $buffer.Length)
   }

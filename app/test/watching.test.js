@@ -16,15 +16,27 @@ test('games are found by folder or by the user list', () => {
   assert.ok(!w.isGame('E:\\Games\\FooBar\\foo.exe', ['E:\\Games\\Foo']));
 });
 
-test('music is not a video', () => {
+test('browser playback is a video, or music if the user says so; music apps stay music', () => {
   const spotify = { app: 'SpotifyAB.SpotifyMusic_x!Spotify', type: 'Music' };
   const chrome = { app: 'Chrome', type: 'Music' }; // browsers say Music for videos too
   assert.deepStrictEqual(w.videoApps({ media: [spotify], display: true }), []);
-  assert.deepStrictEqual(w.videoApps({ media: [chrome], display: false }), []);
-  assert.deepStrictEqual(w.videoApps({ media: [chrome], display: true }), ['Chrome']);
-  assert.deepStrictEqual(w.videoApps({ media: [{ app: 'x', type: 'Video' }] }), ['x']);
+  assert.deepStrictEqual(w.videoApps({ media: [chrome] }), ['Chrome']);
+  assert.deepStrictEqual(w.videoApps({ media: [chrome], display: true }, 'music'), []);
+  assert.deepStrictEqual(w.videoApps({ media: [{ app: 'x', type: 'Video' }] }, 'music'), ['x']);
   assert.ok(w.musicPlaying({ media: [spotify] }));
+  assert.ok(w.musicPlaying({ media: [chrome] }, 'music'));
+  assert.ok(!w.musicPlaying({ media: [chrome] }));
   assert.ok(!w.musicPlaying({ media: [] }));
+});
+
+test('a video in a normal window is noticed within two seconds', () => {
+  const watcher = w.createWatcher();
+  const windowed = video({ display: false });
+  assert.strictEqual(watcher.update(windowed, 0), null);
+  assert.strictEqual(watcher.due(200), w.START.video - 200);
+  assert.ok(w.START.video < 2000);
+  assert.strictEqual(watcher.update(windowed, w.START.video).kind, 'video');
+  assert.strictEqual(watcher.due(w.START.video), null);
 });
 
 const screens = (first = false, second = false) => [{ full: first }, { full: second }];
@@ -96,36 +108,17 @@ test('a video on an unknown screen does not follow the focus', () => {
   assert.strictEqual(watcher.update(on(1), 6000).screen, 0);
 });
 
-test('music is not a video when the display was already kept on', () => {
+test('with "music" only a fullscreen browser is a video, and stays one after a click elsewhere', () => {
   const watcher = w.createWatcher();
-  const held = { ...quiet, display: true };
-  watcher.update(held, 0);
-  watcher.update(video(), 60000);
-  assert.strictEqual(watcher.update(video(), 70000), null);
+  const update = (report, now) => watcher.update(report, now, [], 'music');
+  update(video(), 0);
+  assert.strictEqual(update(video(), 10000), null);
   assert.ok(watcher.music());
-  // a fullscreen browser is a video all the same
   const full = video({ screens: screens(false, true) });
-  watcher.update(full, 80000);
-  assert.strictEqual(watcher.update(full, 90000).kind, 'video');
-  // and stays one after a click on the other screen
+  update(full, 80000);
+  assert.strictEqual(update(full, 90000).kind, 'video');
   const away = { ...full, fg: { exe: 'C:\\code.exe', screen: 0 } };
-  assert.strictEqual(watcher.update(away, 90000 + 2 * w.GRACE).kind, 'video');
-});
-
-test('a request that came long after the music started is not the browser\'s', () => {
-  const watcher = started();
-  watcher.update(video({ display: false }), 0);
-  watcher.update(video(), 60000);
-  assert.strictEqual(watcher.update(video(), 70000), null);
-});
-
-test('the next video in a row is still a video', () => {
-  const watcher = started();
-  watcher.update(video(), 0);
-  watcher.update(video(), 5000);
-  watcher.update(video({ display: false }), 100000);
-  watcher.update(video(), 101000);
-  assert.strictEqual(watcher.update(video(), 101000 + 2 * w.GRACE).kind, 'video');
+  assert.strictEqual(update(away, 90000 + 2 * w.GRACE).kind, 'video');
 });
 
 test('a closed game does not live on in another fullscreen window', () => {

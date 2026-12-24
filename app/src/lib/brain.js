@@ -138,9 +138,10 @@ function createBrain({ rng = Math.random } = {}) {
       if (!walking && !same(pos, spot)) {
         if (calm) pos = { ...spot };
         else {
-          const urgent = category === 'claude' || category === 'watch' || category === 'aside';
           const way = motion.route(pos, spot, { areas, size });
-          start(now, motion.hurry(way, urgent ? 1800 : 6000), { category, spot, roaming: true });
+          // To the video or game at once: the user should see it react within a couple of seconds.
+          const limit = category === 'watch' ? 1000 : category === 'claude' || category === 'aside' ? 1800 : 6000;
+          start(now, motion.hurry(way, limit), { category, spot, roaming: true });
         }
       } else if (!greeted && category === 'calm') {
         start(now, [motion.stay('wave', pos, 2500)], { category, spot });

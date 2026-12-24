@@ -1,11 +1,11 @@
 // Is the user watching a video or playing, and on which screen?
 // report: { screens: [{ full, cover }] (cover: the covering window), fg: { exe, screen }, media: [{ app, type }] (playing only), display }
+// browser: the user's choice of what browser playback is, 'video' or 'music'.
 const fs = require('node:fs');
 
 const DEFAULT_LIST = Object.freeze({ games: [] });
-const START = { video: 4000, game: 2000 }; // ms of evidence before the pet reacts
+const START = { video: 1200, game: 1200 }; // ms of evidence before the pet reacts
 const GRACE = 60 * 1000; // a pause or a short look elsewhere does not end it
-const NEAR_START = 5000; // the display request and the playback are reported this close together
 
 const BROWSERS = ['chrome', 'msedge', 'firefox', 'opera', 'brave', 'vivaldi', '308046b0af4a39cb'];
 // Media app ids that do not contain the name of their exe.
@@ -42,48 +42,28 @@ function isAppOf(app, name) {
   return name !== '' && (id.includes(name) || APP_EXES.some(([part, exe]) => exe === name && id.includes(part)));
 }
 
-// Browsers report every page as "Music", so for them a video is told apart by the request to keep
-// the display on, which a visible video makes and sound alone does not.
-function videoApps({ media = [], display = false }) {
-  return media.filter((m) => m.type === 'Video' || (display && m.type !== 'Image' && isBrowser(m.app))).map((m) => m.app);
+const exeName = (exe) => baseName(exe).replace(/\.exe$/, '');
+
+// Browsers report every page as "Music", so what their playback is the user decides. With 'music'
+// only a browser that is in front and fills its screen is a video. Other programs say what they play.
+function videoApps({ media = [], fg = {}, screens = [] }, browser = 'video') {
+  const fills = (app) => Boolean(screens[fg.screen]?.full) && isAppOf(app, exeName(fg.exe));
+  return media.filter((m) => {
+    if (m.type === 'Image') return false;
+    if (!isBrowser(m.app)) return m.type === 'Video';
+    return browser !== 'music' || fills(m.app);
+  }).map((m) => m.app);
 }
 
-const musicPlaying = (report) => (report.media ?? []).length > 0 && videoApps(report).length === 0;
+const musicPlaying = (report, browser) => (report.media ?? []).length > 0 && videoApps(report, browser).length === 0;
 
 function createWatcher() {
   let session = null; // { kind, screen, window, since, seen }
   let pending = null; // { kind, since }
   const appScreens = new Map(); // app id -> the screen where it was last in front
-  let lit; // the display request as last seen; undefined until the watcher has spoken
-  let litSince = null; // when it was seen turning on (-Infinity: it was on already)
-  let playSince = null; // since when a browser has been playing
-  let playedLast = 0;
-  let ownRequest = false; // the browser has shown that it asks for the display itself
   let music = false;
 
-  // May the request to keep the display on be taken as the browser's? Any program can make it,
-  // so it counts only if it came on as the playback started, or the browser fills a screen.
-  function browserShows(report, now) {
-    const { display, media = [], screens = [], fg = {} } = report;
-    if (!display) litSince = null;
-    else if (litSince === null) litSince = lit === false ? now : -Infinity;
-    lit = display;
-    if (!media.some((m) => m.type !== 'Image' && isBrowser(m.app))) {
-      playSince = null;
-      if (now - playedLast >= GRACE) ownRequest = false;
-      return false;
-    }
-    playSince ??= now;
-    playedLast = now;
-    if (!display) return false;
-    if (Math.abs(litSince - playSince) <= NEAR_START) ownRequest = true;
-    if (ownRequest && litSince > -Infinity) return true;
-    if (isBrowser(baseName(fg.exe)) && screens[fg.screen]?.full) return true;
-    return session?.kind === 'video' && Boolean(screens[session.screen]?.full);
-  }
-
-  // shows: the display request is the browser's own.
-  function detect(report, shows, list) {
+  function detect(report, list, browser) {
     const { screens = [], fg = {}, display = false } = report;
     if (isGame(fg.exe, list) && screens[fg.screen]) {
       return { kind: 'game', screen: fg.screen, window: screens[fg.screen].cover };
@@ -93,8 +73,12 @@ function createWatcher() {
       return { kind: 'game', screen: session.screen, window: session.window };
     }
 
-    const apps = videoApps({ ...report, display: shows });
-    const front = baseName(fg.exe).replace(/\.exe$/, '');
+    const apps = videoApps(report, browser);
+    // A fullscreen video stays one after a click on the other screen, whatever the choice.
+    if (apps.length === 0 && session?.kind === 'video' && screens[session.screen]?.full) {
+      apps.push(...(report.media ?? []).filter((m) => m.type !== 'Image' && isBrowser(m.app)).map((m) => m.app));
+    }
+    const front = exeName(fg.exe);
     for (const { app } of report.media ?? []) if (isAppOf(app, front)) appScreens.set(app, fg.screen);
     const player = display && PLAYERS.includes(baseName(fg.exe)) && screens[fg.screen]?.full;
     if (apps.length === 0 && !player) return null;
@@ -110,14 +94,9 @@ function createWatcher() {
   }
 
   // Returns { kind, screen, since } or null.
-  function update(report, now, list = []) {
-    let shows = false;
-    if (report.display === undefined) {
-      lit = undefined;
-      litSince = null;
-    } else shows = browserShows(report, now);
-    music = musicPlaying({ ...report, display: shows });
-    const found = detect(report, shows, list);
+  function update(report, now, list = [], browser = 'video') {
+    music = musicPlaying(report, browser);
+    const found = detect(report, list, browser);
     if (found && session && found.kind === session.kind) {
       Object.assign(session, found, { seen: now });
       pending = null;
@@ -132,8 +111,11 @@ function createWatcher() {
     return session && { kind: session.kind, screen: session.screen, since: session.since };
   }
 
-  // Is something playing that is only sound?
-  return { update, music: () => music };
+  // ms until evidence seen now is enough, or null. The pet looks again then.
+  const due = (now) => (pending ? Math.max(0, pending.since + START[pending.kind] - now) : null);
+
+  // music: is something playing that is only sound?
+  return { update, due, music: () => music };
 }
 
 // The user's own list of games. Created on first start, never overwritten.

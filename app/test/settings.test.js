@@ -8,7 +8,7 @@ const { cleanName, loadSettings, saveSettings } = require('../src/lib/settings')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-test-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const extra = { color: 'purple', name: '', sound: true, faceit: true, faceitProcesses: ['FACEIT.exe'], flower: { stage: 0, day: '' } };
+const extra = { color: 'purple', name: '', browserMedia: 'video', sound: true, faceit: true, faceitProcesses: ['FACEIT.exe'], flower: { stage: 0, day: '' } };
 const defaults = { x: null, y: null, hideOnFullscreen: true, calm: false, ...extra };
 const file = (name, text) => {
   const full = path.join(dir, name);
@@ -32,7 +32,7 @@ test('saved settings load back', () => {
   const full = path.join(dir, 'ok.json');
   const settings = {
     x: -5, y: 7, hideOnFullscreen: false, calm: true,
-    color: 'teal', name: 'Боря', sound: false, faceit: false, faceitProcesses: ['Other.exe'],
+    color: 'teal', name: 'Боря', browserMedia: 'video', sound: false, faceit: false, faceitProcesses: ['Other.exe'],
     flower: { stage: 2, day: '2026-5-3' },
   };
   saveSettings(full, settings);
