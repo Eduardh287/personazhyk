@@ -6,13 +6,13 @@
 
 ## Як запустити
 
-Потрібні Windows 11 і Node.js. У теці `app`:
+Потрібні Windows 11 і Node.js 22.12 або новіший. У теці `app`:
 
     npm install
     npm start
 
-`npm install` завантажує пакети з реєстру npm, а сам виконуваний файл Electron (з GitHub)
-завантажується при першому запуску. Тести: `npm test`.
+`npm install` ставить пакет Electron з реєстру npm; сам виконуваний файл Electron
+завантажується з GitHub під час першого `npm start`, тому перший запуск довший. Тести: `npm test`.
 
 ## Як вийти
 

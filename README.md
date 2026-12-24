@@ -154,6 +154,27 @@ been assessed. The interface and docs are in Ukrainian. MIT license.
 Свої файли (`settings.json`, `schedule.json`, `games.json`, `server.json`, `error.log`, тимчасові
 та службові файли Electron) тримає в `%APPDATA%\personazhyk`.
 
+## Оновлення
+
+Проєкт доповнюється, тому оновлюйте жучка регулярно, наприклад раз на тиждень. Сам він не
+оновлюється. Вийдіть з жучка (значок у треї → «Вийти»), а потім у теці проєкту:
+
+    git pull
+    cd app
+    npm.cmd install
+    node node_modules\electron\install.js
+    npm.cmd start
+
+Якщо hooks уже підключені, після оновлення запустіть ще раз `npm.cmd run hooks:install`: так додадуться
+нові події (повторний запуск нічого не дублює).
+
+Через Claude Code: «Онови жучка з теки проєкту за розділом «Оновлення». Спершу покажи, що
+змінилося, і спитай мене». Claude, перед `git pull` виконай `git fetch`, коротко перекажи нові
+зміни (`git log HEAD..origin/main`) і покажи також `git diff --stat HEAD..origin/main` і окремо зміни в
+`app/hook` та `app/package*.json`. Оновлюй лише після згоди, командою `git merge --ff-only origin/main`.
+Вийти з жучка та знову виконати `npm start` попроси власника, процеси сам не завершуй.
+`hooks:install` запускай лише після окремого «так». Не налаштовуй автоматичне оновлення.
+
 ## Як прибрати все
 
 Порядок важливий: спершу hooks, потім тека.

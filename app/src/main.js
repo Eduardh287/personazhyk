@@ -142,7 +142,7 @@ function refresh() {
     home: homeSpot(),
     size: BASE,
     calm: settings.calm,
-    cursor: screen.getCursorScreenPoint(),
+    cursor: win.isVisible() ? screen.getCursorScreenPoint() : null,
     hideOnFullscreen: settings.hideOnFullscreen,
   });
 
