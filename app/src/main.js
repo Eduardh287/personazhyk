@@ -151,6 +151,8 @@ function refresh() {
   if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
   show(frame, frame.moving);
   updateVisibility();
+  // A game may be "always on top" too and cover the pet: climb back above it.
+  if ((watching || full.some(Boolean)) && win.isVisible()) win.moveTop();
   // A moving pet leaves its helpers where they are until it arrives.
   if (!frame.moving) helpers.update(tracker.helpers(now));
   nextTimer = setTimeout(refresh, win.isVisible() ? frame.wait : 1000);
@@ -265,6 +267,7 @@ function createWindow() {
       devTools: false,
     },
   });
+  win.setAlwaysOnTop(true, 'screen-saver'); // the highest level, above fullscreen windows
   win.setIgnoreMouseEvents(true);
   const cursorTimer = setInterval(sendCursor, 50);
   win.on('closed', () => clearInterval(cursorTimer));
