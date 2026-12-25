@@ -31,7 +31,7 @@ test('every scene stays inside its grid, centred on the pet and standing on the 
     assert.strictEqual(grid.y + grid.h, 14 + (grid.below ?? 0), scene);
     for (let tick = 0; tick < 48; tick++) {
       for (const [turn, dy, flip] of [[0, 0, false], [1, -0.5, true], [2, -0.5, false], [2, 0, true]]) {
-        const rects = petRects({ scene, tick, turn, dy, flip, blink: tick % 2 === 0, festive: tick % 3 !== 0 });
+        const rects = petRects({ scene, tick, turn, dy, flip, blink: tick % 2 === 0, festive: tick % 3 !== 0, scarf: tick % 5 !== 0 });
         assert.ok(rects.length > 0, scene);
         for (const [x, y, w, h, color] of rects) {
           assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= grid.y + grid.h,
@@ -92,6 +92,42 @@ test('each activity has its own picture, and the flower grows inside it', () => 
     return JSON.stringify(petRects({ scene: 'flower', growth }));
   });
   assert.strictEqual(new Set(stages).size, 6);
+});
+
+test('the scarf goes on the pet, and the family stays as it is', () => {
+  const { PALETTES } = require('../src/pet');
+  assert.ok(petRects({ scarf: true }).length > petRects().length);
+  for (const scene of ['feast', 'birthday', 'feastwork', 'photo']) {
+    const count = (scarf) => petRects({ scene, scarf, tick: 30 }).length;
+    assert.strictEqual(count(true) - count(false), petRects({ scarf: true }).length - petRects().length, scene);
+  }
+  // Four relatives of four colours, none of them one that can be picked for the pet in «Вигляд».
+  const colors = new Set(petRects({ scene: 'feast', color: 'blue' }).map((r) => r[4]));
+  for (const name of ['orange', 'red', 'green', 'yellow', 'blue']) assert.ok(colors.has(PALETTES[name].body), name);
+  assert.ok(!colors.has(PALETTES.purple.body));
+});
+
+test('back at the laptop after a question, the pet does not walk there again', () => {
+  const picture = (seated, tick) => JSON.stringify(petRects({ scene: 'feastwork', seated, tick }));
+  assert.notStrictEqual(picture(true, 0), picture(false, 0));
+  assert.strictEqual(picture(true, 30), picture(false, 30));
+});
+
+test('the heart over the family photo never catches the mouse', () => {
+  const count = (solid) => petRects({ scene: 'photo', tick: 12, solid }).length;
+  assert.strictEqual(count(false) - count(true), 5);
+});
+
+test('the present is opened before the scarf is worn', () => {
+  const scarves = (tick) => petRects({ scene: 'gift', tick }).filter(([, y, w, , c]) => c === '#E24B4A' && w === 14 && y > 7).length;
+  assert.strictEqual(scarves(0), 0);
+  assert.strictEqual(scarves(30), 1);
+});
+
+test('fireworks and sparkles never catch the mouse', () => {
+  const solid = (scene, tick) => petRects({ scene, tick, solid: true }).length;
+  assert.ok(solid('fireworks', 9) < petRects({ scene: 'fireworks', tick: 9 }).length);
+  assert.ok(solid('gift', 30) < petRects({ scene: 'gift', tick: 30 }).length);
 });
 
 test('water, smoke, stars and a flying plane never catch the mouse', () => {

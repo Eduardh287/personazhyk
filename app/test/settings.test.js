@@ -8,7 +8,7 @@ const { cleanName, loadSettings, saveSettings } = require('../src/lib/settings')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-test-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const extra = { color: 'purple', name: '', browserMedia: 'video', sound: true, faceit: true, faceitProcesses: ['FACEIT.exe'], flower: { stage: 0, day: '' } };
+const extra = { color: 'purple', name: '', projects: [], browserMedia: 'video', sound: true, faceit: true, faceitProcesses: ['FACEIT.exe'], flower: { stage: 0, day: '' }, birthday: '' };
 const defaults = { x: null, y: null, hideOnFullscreen: true, calm: false, ...extra };
 const file = (name, text) => {
   const full = path.join(dir, name);
@@ -32,11 +32,29 @@ test('saved settings load back', () => {
   const full = path.join(dir, 'ok.json');
   const settings = {
     x: -5, y: 7, hideOnFullscreen: false, calm: true,
-    color: 'teal', name: 'Боря', browserMedia: 'video', sound: false, faceit: false, faceitProcesses: ['Other.exe'],
-    flower: { stage: 2, day: '2026-5-3' },
+    color: 'teal', name: 'Боря', projects: [{ id: 'app', name: 'Мій', color: 'red', picked: true, symbol: 'moon' }], browserMedia: 'video', sound: false, faceit: false, faceitProcesses: ['Other.exe'],
+    flower: { stage: 2, day: '2026-5-3' }, birthday: '01.01',
   };
   saveSettings(full, settings);
   assert.deepStrictEqual(loadSettings(full), settings);
+});
+
+test('damaged project entries are dropped or cleaned', () => {
+  const full = file('projects.json', JSON.stringify({ projects: [
+    null, { id: 'a', color: 'nope' }, { id: '', color: 'red' }, { id: 'b', color: 'red', name: 'x'.repeat(40), picked: 'yes', more: 1 },
+    { id: 'c', color: 'red', symbol: '__proto__' },
+  ] }));
+  assert.deepStrictEqual(loadSettings(full).projects, [
+    { id: 'b', name: 'x'.repeat(30), color: 'red', picked: false, symbol: 'star' }, // saved before symbols
+    { id: 'c', name: '', color: 'red', picked: false, symbol: 'star' },
+  ]);
+});
+
+test('a birthday is read back as day and month, and a wrong one is none', () => {
+  assert.strictEqual(loadSettings(file('b.json', '{"birthday": "1.1"}')).birthday, '01.01');
+  for (const text of ['{"birthday": "31.02"}', '{"birthday": 101}', '{"birthday": "01.01.1990"}']) {
+    assert.strictEqual(loadSettings(file('b.json', text)).birthday, '', text);
+  }
 });
 
 test('a name is one short clean line', () => {

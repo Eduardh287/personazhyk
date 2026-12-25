@@ -7,6 +7,8 @@ const path = require('node:path');
 const hooks = require('../hook/install');
 const { readAutostart } = require('./lib/autostart');
 const { findNode } = require('./lib/programs');
+const desktopFiles = require('./lib/platform/desktop');
+const { RUN_AS_NODE, hookRuntime } = require('./lib/platform/hook-runtime');
 const { isFestive } = require('./lib/schedule');
 const { icoFromPng, shortcutSpec } = require('./lib/shortcut');
 const { MESSAGES, createUpdater, unfinished } = require('./lib/update');
@@ -14,7 +16,7 @@ const { trayIcon } = require('./tray-icon');
 
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
 
-function createLauncher({ appDir, settings, schedule, status, change, setSchedule, setStopped, logError }) {
+function createLauncher({ appDir, settings, schedule, status, change, setSchedule, setStopped, playPreview, logError, about }) {
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
@@ -36,11 +38,12 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
   const pending = () => (unfinished(appDir) ? { finishOnRestart: true } : installed);
 
   function snapshot() {
-    const { color, name, browserMedia, sound, faceit, calm, hideOnFullscreen, faceitProcesses } = settings();
+    const { color, name, birthday, projects, browserMedia, sound, faceit, calm, hideOnFullscreen, faceitProcesses } = settings();
     return {
       ...status(),
+      platform: process.platform,
       settings: {
-        color, name, browserMedia, sound, faceit, calm, hideOnFullscreen,
+        color, name, birthday, projects, browserMedia, sound, faceit, calm, hideOnFullscreen,
         autostart: readAutostart(app, process.execPath, appDir),
       },
       faceitProcesses,
@@ -78,6 +81,13 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     show: () => setStopped(false),
     quit: () => app.quit(),
     shortcut() {
+      if (process.platform === 'linux') {
+        const png = path.join(app.getPath('userData'), 'pet.png');
+        fs.writeFileSync(png, trayIcon(settings().color, 144, 1).toPNG());
+        const files = desktopFiles.writeShortcut({ desktop: app.getPath('desktop'), execPath: process.execPath, appDir, icon: png });
+        return `Ярлик створено в меню програм і на робочому столі (${files.length} файли). Якщо значок на столі не запускається, натисніть на ньому праву кнопку й дозвольте запуск.`;
+      }
+      if (process.platform !== 'win32') throw new Error('На цій системі ярлик ще не підтримується.');
       const icon = path.join(app.getPath('userData'), 'pet.ico');
       fs.writeFileSync(icon, icoFromPng(trayIcon(settings().color, 144, 1).toPNG(), 144));
       const spec = shortcutSpec({ desktop: app.getPath('desktop'), execPath: process.execPath, appDir, icon });
@@ -86,11 +96,16 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
       return `Ярлик створено: ${spec.file}`;
     },
     async connect() {
-      const node = findNode();
-      if (!node) throw new Error('Не знайдено Node.js (node.exe). Встановіть Node.js і спробуйте знову.');
+      const node = hookRuntime();
+      if (!node) {
+        throw new Error(process.platform === 'win32'
+          ? 'Не знайдено Node.js (node.exe). Встановіть Node.js і спробуйте знову.'
+          : 'Не знайдено Node.js і не вдалося запустити вбудований замінник. Встановіть Node.js і спробуйте знову.');
+      }
+      const runner = typeof node === 'string' ? node : `${node.program} (як Node.js, ${RUN_AS_NODE})`;
       const file = claudeFile();
       const ok = await ask('Підключити', 'Підключити жучка до Claude Code?',
-        `${backupNote(file)}\n\nДодадуться hooks, які запускають ${node} зі скриптом ${script}. `
+        `${backupNote(file)}\n\nДодадуться hooks, які запускають ${runner} зі скриптом ${script}. `
         + 'Потрібен Claude Code 2.1.335 або новіший.');
       if (!ok) return '';
       const { changed, backup } = hooks.install(file, node, script);
@@ -157,8 +172,11 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
   }
 
   handle('launcher:get', () => snapshot());
+  // Not through handle(): that would send the whole state back every time.
+  ipcMain.handle('launcher:about', (e) => (fromLauncher(e) ? about(claude().state) : null));
   handle('launcher:set', (key, value) => change(key, value));
   handle('launcher:schedule', (data) => setSchedule(data));
+  handle('launcher:preview', (scene) => playPreview(scene));
   handle('launcher:action', async (name) => {
     if (!Object.hasOwn(ACTIONS, name)) throw new Error('unknown action');
     if (busy) throw new Error('Зачекайте, попередня дія ще триває.');
@@ -170,11 +188,13 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     }
   });
 
-  function open() {
+  // tab: the section to show, or nothing for the one already there.
+  function open(tab) {
     if (win) {
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
+      if (tab) win.webContents.send('launcher:tab', tab);
       return;
     }
     win = new BrowserWindow({
@@ -203,10 +223,10 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     win.webContents.on('will-navigate', (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.once('ready-to-show', () => win.show());
-    win.loadFile(path.join(__dirname, 'launcher.html'));
+    win.loadFile(path.join(__dirname, 'launcher.html'), tab ? { hash: tab } : {});
   }
 
-  return { open, statusChanged };
+  return { open, statusChanged, changed: push };
 }
 
 module.exports = { createLauncher };

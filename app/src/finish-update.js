@@ -29,7 +29,8 @@ async function finish(pid, appDir, log, { run = execFileSync, start = spawn, run
   }
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const electron = path.join(appDir, 'node_modules', 'electron', 'dist', 'electron.exe');
+  const name = process.platform === 'win32' ? 'electron.exe' : 'electron';
+  const electron = path.join(appDir, 'node_modules', 'electron', 'dist', name);
   if (fs.existsSync(electron)) start(electron, [appDir, '--launcher'], { cwd: appDir, env, detached: true, stdio: 'ignore' }).unref();
   else note('electron.exe is missing, see README');
 }

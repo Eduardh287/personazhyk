@@ -4,6 +4,7 @@ const motion = require('./motion');
 const { placement, corner, watchScene } = require('./director');
 const activities = require('./activities');
 const { stillThere } = require('./ledges');
+const { HOLIDAY_SCENES, AT_WORK } = require('./holidays');
 
 // ms between steps while moving: 60 a second or a little more. Just under one Windows clock tick
 // (15.6 ms): a timer of 15 or 16 ms often waits for two.
@@ -19,9 +20,9 @@ const CATCH_REACH = 70; // px from the pet's home box
 
 // Things done in one place for a set time: no wandering off or dancing in the middle of them.
 const SETTLED = new Set(['sleep', 'breakfast', 'exercise', 'teeth', 'lunch', 'cooking', 'dinner',
-  'dishes', 'telescope', 'flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate']);
+  'dishes', 'telescope', 'flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate', 'tree', 'photo', ...HOLIDAY_SCENES]);
 // The settled things of free time: music may interrupt them for a dance.
-const PASTIMES = new Set(['flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate']);
+const PASTIMES = new Set(['flower', 'fish', 'paint', 'puzzle', 'plane', 'meditate', 'tree', 'photo']);
 
 const same = (a, b) => a.x === b.x && a.y === b.y;
 
@@ -45,6 +46,7 @@ function createBrain({ rng = Math.random } = {}) {
   let nextCatch = 0;
   let noFishing = false; // the user pulled it away from the water
   let fishingNow = false;
+  let asked = false; // a question since Claude last was free
 
   const later = (now) => now + PAUSE[0] + rng() * (PAUSE[1] - PAUSE[0]);
 
@@ -61,9 +63,12 @@ function createBrain({ rng = Math.random } = {}) {
     noFishing ||= fishingNow;
   }
 
-  // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen }
+  // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen,
+  // preview }, where preview is the scene the user asked to see, or null.
   function tick(input) {
     const { now, claude, idle, watching, full, ledges = [], areas, home, size, calm, cursor } = input;
+    // Claude's question comes first; everything else waits for the animation the user picked.
+    const preview = claude === 'ask' ? null : input.preview ?? null;
     nextActivity ??= later(now);
 
     if (claude === 'work') workSince ??= now;
@@ -73,6 +78,8 @@ function createBrain({ rng = Math.random } = {}) {
     }
     if (claude === 'ask') askSince ??= now;
     else askSince = null;
+    if (claude === 'ask') asked = true;
+    else if (claude === 'idle') asked = false;
 
     const homeScreen = motion.areaIndex(home, size, areas);
     const place = placement({ home: homeScreen, watching, full, hideOnFullscreen: input.hideOnFullscreen });
@@ -83,7 +90,7 @@ function createBrain({ rng = Math.random } = {}) {
     // Fishing is done from the nearer side edge of the screen. It moves the window, so not in calm mode.
     if (idle !== 'fish') noFishing = false;
     const pastime = idle === 'fish' && (calm || noFishing || place.mode !== 'home') ? 'read' : idle;
-    fishingNow = pastime === 'fish' && claude === 'idle' && !watching && !input.music;
+    fishingNow = pastime === 'fish' && claude === 'idle' && !watching && !input.music && !preview;
     const area = areas[homeScreen];
     const leftEdge = home.x + size.width / 2 < area.x + area.width / 2;
     if (fishingNow) spot = { x: leftEdge ? area.x : area.x + area.width - size.width, y: motion.floorOf(area, size) };
@@ -91,25 +98,38 @@ function createBrain({ rng = Math.random } = {}) {
     if (place.mode === 'hidden') {
       plan = null;
       pos = null; // it comes back where it belongs by then, not across a screen it must avoid
-      return { hidden: true, ...spot, scene: 'stand', flip: false, peek: 0, wait: IDLE_WAIT };
+      return { hidden: true, ...spot, scene: 'stand', flip: false, peek: 0, seated: false, wait: IDLE_WAIT };
     }
     pos ??= { ...spot };
+    // An animation the user picked is shown where the pet stands, if it stands on the floor of the
+    // screen it may be on. From a window ledge or mid-jump it goes to its place first.
+    if (preview) {
+      const screen = motion.areaIndex(pos, size, areas);
+      if (screen === place.screen && pos.y >= motion.floorOf(areas[screen], size)) spot = { ...pos };
+    }
 
     let scene = 'stand';
-    if (claude === 'ask' && now - askSince >= LETTER_AFTER) scene = 'letter';
+    if (preview) scene = preview;
+    else if (claude === 'ask' && now - askSince >= LETTER_AFTER) scene = 'letter';
     else if (claude === 'ask') scene = watching && place.mode !== 'home' ? 'sofaAsk' : 'ask';
+    // During a feast it works with the family still beside it, unless it has a video or game to watch.
+    else if (claude === 'work' && !watching && AT_WORK[pastime]) scene = AT_WORK[pastime];
     else if (claude === 'work') scene = now - workSince >= ENERGY_AFTER ? 'energy' : 'work';
     else if (watching) scene = watchScene(watching.kind, now - watching.since);
-    else scene = input.music && pastime !== 'walk' ? 'guitar' : pastime; // music wakes it up too
+    // Music wakes it up too.
+    else scene = input.music && pastime !== 'walk' && !HOLIDAY_SCENES.has(pastime) ? 'guitar' : pastime;
 
     let category = 'calm';
-    if (claude !== 'idle') category = 'claude';
+    if (preview) category = 'preview'; // shown in place: no walking, waving or dancing meanwhile
+    else if (claude !== 'idle') category = 'claude';
     else if (watching) category = 'watch';
     else if (place.mode !== 'home') category = 'aside';
     else if (pastime === 'walk') category = 'walk';
     else if (fishingNow) category = 'fish';
     else if (SETTLED.has(pastime) && !(input.music && PASTIMES.has(pastime))) category = 'rest';
     const flip = scene === 'fish' && leftEdge; // the water is on the outer side
+    // Back from a question in a feast: already at the laptop, so no walk to it again.
+    const seated = asked && Object.values(AT_WORK).includes(scene);
     // Working while a video plays: which way is the video, for a look now and then.
     let peek = 0;
     if (watching?.kind === 'video' && (scene === 'work' || scene === 'energy')) {
@@ -124,7 +144,7 @@ function createBrain({ rng = Math.random } = {}) {
       if (!stillThere(ledges, ledge, x1, x2)) {
         plan = null; // on the floor there is nothing to fall from: just go home
         // Something urgent, or a screen gone fullscreen: leave at once, no falling and looking about.
-        const leave = category === 'claude' || category === 'watch' || category === 'aside'
+        const leave = category === 'claude' || category === 'watch' || category === 'aside' || category === 'preview'
           || full[motion.areaIndex(pos, size, areas)];
         if (!leave && pos.y < floor - 2) {
           const down = motion.fall(pos, floor);
@@ -150,12 +170,12 @@ function createBrain({ rng = Math.random } = {}) {
         else {
           const way = motion.route(pos, spot, { areas, size });
           // To the video or game at once: the user should see it react within a couple of seconds.
-          const limit = category === 'watch' ? 1000 : category === 'claude' || category === 'aside' ? 1800 : 6000;
+          const limit = category === 'watch' ? 1000 : ['claude', 'aside', 'preview'].includes(category) ? 1800 : 6000;
           start(now, motion.hurry(way, limit), { category, spot, roaming: true });
         }
       } else if (!greeted && category === 'calm') {
         start(now, [motion.stay('wave', pos, 2500)], { category, spot });
-      } else if (celebrate && category !== 'claude') {
+      } else if (celebrate && category !== 'claude' && category !== 'preview') {
         celebrate = false;
         start(now, [motion.stay('celebrate', pos, 3000)], { category, spot });
       } else if (walking) {
@@ -180,14 +200,14 @@ function createBrain({ rng = Math.random } = {}) {
         const { leg } = step;
         const moving = !same(leg.from, leg.to);
         return {
-          hidden: false, ...pos, scene: leg.scene, flip: leg.flip, peek: leg.scene === scene ? peek : 0, moving,
+          hidden: false, ...pos, scene: leg.scene, flip: leg.flip, peek: leg.scene === scene ? peek : 0, seated, moving,
           wait: moving ? FRAME : Math.max(FRAME, Math.min(IDLE_WAIT, step.left)),
         };
       }
       plan = null;
-      return { hidden: false, ...pos, scene, flip, peek, wait: FRAME };
+      return { hidden: false, ...pos, scene, flip, peek, seated, wait: FRAME };
     }
-    return { hidden: false, ...pos, scene, flip, peek, wait: IDLE_WAIT };
+    return { hidden: false, ...pos, scene, flip, peek, seated, wait: IDLE_WAIT };
   }
 
   return { tick, drop };

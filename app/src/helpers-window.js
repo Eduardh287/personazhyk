@@ -2,12 +2,13 @@
 // sessions and the manager walk and sit. It exists only while there is somebody to show.
 const { BrowserWindow } = require('electron');
 const path = require('node:path');
-const { DESKS, updateCrew, rowLayout, walkTime, progress } = require('./lib/helpers');
+const { DESKS, updateCrew, seatInOrder, rowLayout, walkTime, progress } = require('./lib/helpers');
+const { SPEED } = require('./lib/manager');
 
-const LINGER = 7000; // ms the manager gets to walk off after everybody else has gone
-const NOBODY = { desks: [], extra: 0, helpers: [], manager: false };
+const LINGER = 7000; // ms at least the managers get to walk off after everybody else has gone
+const NOBODY = { desks: [], extra: 0, helpers: [], managers: [], own: null };
 
-function createHelpers({ pet, areaOf, gap, onError }) {
+function createHelpers({ pet, areaOf, gap, offCentre, onError }) {
   let win = null;
   let ready = false; // the page has painted
   let crew = []; // subagent helpers
@@ -67,7 +68,7 @@ function createHelpers({ pet, areaOf, gap, onError }) {
     win?.destroy(); // 'closed' resets the state
   }
 
-  // next: what the roster says, { desks, extra, helpers, manager }.
+  // next: what the roster says, { desks, extra, helpers, managers, own }.
   function update(next = view) {
     view = next;
     clearTimeout(timer);
@@ -79,21 +80,32 @@ function createHelpers({ pet, areaOf, gap, onError }) {
       looks.set(item.id, { ...item, askedAt: item.asking ? before?.askedAt ?? now : null });
     }
     // The desks keep their places while somebody is still walking away from one.
+    const ids = view.desks.map((d) => d.id);
     const taken = Math.max(0, ...deskCrew.map((d) => d.seat + 1), view.desks.length);
     const bounds = petWindow.getBounds();
-    const layout = rowLayout(bounds, areaOf(bounds), gap, { desks: Math.min(DESKS, taken), badge: view.extra > 0 });
-    deskCrew = updateCrew(deskCrew, view.desks.map((d) => d.id), now, (seat) => walkTime(layout, seat, 'desks'), DESKS);
+    const area = areaOf(bounds);
+    const half = gap(); // from the pet's middle to the first desk
+    const right = offCentre(); // the pet may be drawn right of that middle
+    const boss = view.managers.length > 0 || now < managerUntil; // also while the last walks off
+    let layout = rowLayout(bounds, area, half, { desks: Math.min(DESKS, taken), badge: view.extra > 0, boss, right });
+    deskCrew = seatInOrder(updateCrew(deskCrew, ids, now, (seat) => walkTime(layout, seat, 'desks'), DESKS), ids);
+    // Seating in order may reach past a seat that a leaving bug still holds.
+    const reach = Math.max(0, ...deskCrew.map((d) => d.seat + 1), view.desks.length);
+    if (reach > taken) layout = rowLayout(bounds, area, half, { desks: Math.min(DESKS, reach), badge: view.extra > 0, boss, right });
     crew = updateCrew(crew, view.helpers.map((h) => h.id), now, (seat) => walkTime(layout, seat));
     for (const id of looks.keys()) if (![...crew, ...deskCrew].some((h) => h.id === id)) looks.delete(id);
 
     const somebody = crew.length + deskCrew.length > 0;
-    if (view.manager) managerUntil = now + LINGER;
+    // Long enough to walk the whole window.
+    if (view.managers.length > 0) managerUntil = now + Math.max(LINGER, layout.bounds.width / SPEED);
     if (!somebody && now >= managerUntil) return close();
 
     const dressed = (list) => list.map((h) => ({ ...h, ...looks.get(h.id) }));
     message = {
-      crew: dressed(crew), desks: dressed(deskCrew), extra: view.extra, manager: view.manager,
+      crew: dressed(crew), desks: dressed(deskCrew), extra: view.extra, managers: view.managers, own: view.own,
+      pet: layout.pet, petHalf: half, petSpot: layout.petSpot, petFlip: layout.petFlip, width: layout.bounds.width,
       seats: layout.seats, deskSeats: layout.desks, badge: layout.badge, from: layout.from, origin: layout.bounds.x,
+      roof: Math.max(0, area.y - layout.bounds.y),
     };
     if (!win) open(layout.bounds);
     else win.setBounds(layout.bounds);

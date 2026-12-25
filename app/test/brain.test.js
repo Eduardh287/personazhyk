@@ -197,6 +197,85 @@ test('calm mode and a drag keep it from going fishing; Claude calls it back', ()
   assert.deepStrictEqual([working.scene, working.x], ['work', 700]);
 });
 
+test('during a feast it works beside the family, and a question still comes first', () => {
+  const brain = createBrain({ rng: seeded(1) });
+  const step = (over, now) => brain.tick({ ...base, idle: 'feast', ...over, now }).scene;
+  run(brain, { idle: 'feast' }, 0, 4000);
+  assert.strictEqual(step({}, 5000), 'feast');
+  assert.strictEqual(step({ claude: 'work' }, 6000), 'feastwork');
+  assert.strictEqual(step({ claude: 'work' }, 6000 + 61 * MIN), 'feastwork'); // no energy drink at a feast
+  assert.strictEqual(step({ claude: 'ask' }, 62 * MIN), 'ask');
+  assert.strictEqual(step({ claude: 'ask' }, 65 * MIN), 'letter');
+  assert.strictEqual(step({ idle: 'birthday', claude: 'work' }, 66 * MIN), 'birthdaywork');
+});
+
+test('it walks to the laptop when the feast turns into work, not after a question', () => {
+  const brain = createBrain({ rng: seeded(1) });
+  const step = (claude, now) => brain.tick({ ...base, idle: 'feast', claude, now });
+  run(brain, { idle: 'feast' }, 0, 4000);
+  assert.strictEqual(step('work', 5000).seated, false);
+  step('ask', 6000);
+  assert.strictEqual(step('work', 7000).seated, true);
+  step('idle', 8000);
+  run(brain, { idle: 'feast' }, 9000, 30000);
+  assert.strictEqual(step('work', 31000).seated, false);
+});
+
+test('a video or game is watched as on any day, feast or not', () => {
+  for (const claude of ['idle', 'work']) {
+    const brain = createBrain({ rng: seeded(1) });
+    const watching = { kind: 'video', screen: 1, since: 0 };
+    const frame = run(brain, { idle: 'feast', claude, watching }, 0, 8000).at(-1);
+    assert.strictEqual(frame.scene, claude === 'work' ? 'work' : 'film');
+  }
+});
+
+test('a feast is not turned into the guitar, a dance or a stroll', () => {
+  for (const idle of ['feast', 'birthday', 'gift', 'fireworks']) {
+    const frames = run(createBrain({ rng: seeded(7) }), { idle, music: true }, 0, 10 * MIN);
+    assert.ok(names(frames).every((scene) => scene === idle || scene === 'wave'), `${idle}: ${names(frames)}`);
+    assert.ok(frames.every((f) => f.x === home.x && f.y === home.y));
+  }
+});
+
+test('a wide scene at the edge of the screen stays on it', () => {
+  const { sceneBounds } = require('../src/lib/position');
+  const { CELL, GRIDS } = require('../src/pet');
+  for (const [name, grid] of Object.entries(GRIDS)) {
+    const win = { width: grid.w * CELL, height: grid.h * CELL };
+    for (const x of [0, areas[0].width - size.width]) {
+      const bounds = sceneBounds({ x, y: home.y }, size, win, areas);
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= areas[0].width, name);
+      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= areas[0].height, name);
+      assert.strictEqual(bounds.y + bounds.height, home.y + size.height, name); // the same ground
+    }
+  }
+});
+
+test('a click keeps the home, a drag moves it by as much as the cursor went', () => {
+  const { dragHome, sceneBounds } = require('../src/lib/position');
+  const spot = { x: areas[0].width - size.width - 40, y: home.y };
+  const window = sceneBounds(spot, size, { width: 210, height: 72 }, areas);
+  assert.ok(window.x + window.width / 2 < spot.x + size.width / 2); // the edge pushed it inwards
+  const cursor = { x: 1400, y: 790 };
+  assert.strictEqual(dragHome(spot, cursor, { ...cursor }, size, areas), null);
+  assert.deepStrictEqual(dragHome(spot, cursor, { x: 1300, y: 790 }, size, areas), { x: spot.x - 100, y: spot.y });
+});
+
+test('the desks leave room for a feast whatever is shown, and for a wide preview', () => {
+  const { GRIDS } = require('../src/pet');
+  const holidays = require('../src/lib/holidays');
+  const roomScene = (...args) => holidays.roomScene(...args, (name) => GRIDS[name].w);
+  assert.strictEqual(roomScene('feast', null, undefined), 'feast'); // also while asking or celebrating
+  assert.strictEqual(roomScene('feast', null, 'coffee'), 'feast');
+  assert.strictEqual(roomScene('feast', null, 'gift'), 'feast');
+  assert.strictEqual(roomScene('feast', null, 'tree'), 'feast'); // the wider of the two
+  assert.strictEqual(roomScene('coffee', null, 'feastwork'), 'feastwork');
+  assert.strictEqual(roomScene('coffee', null, 'gift'), 'gift');
+  assert.strictEqual(roomScene('feast', { kind: 'video' }, undefined), 'work');
+  assert.strictEqual(roomScene('coffee', null, undefined), 'work');
+});
+
 test('an activity is not broken off by wandering about or dancing', () => {
   const frames = run(createBrain({ rng: seeded(7) }), { idle: 'paint' }, 0, 30 * MIN);
   assert.deepStrictEqual(names(frames), ['paint']);

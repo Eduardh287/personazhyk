@@ -1,5 +1,6 @@
 // What the pet does while Claude is idle, by time of day. Editable in schedule.json.
 const fs = require('node:fs');
+const { holidayAt, isTreeSeason } = require('./holidays');
 
 // The order of the keys is the priority when ranges overlap.
 const DEFAULTS = Object.freeze({
@@ -36,7 +37,13 @@ function freeTime(date) {
   let list = CALM; // early or late: nothing that needs daylight
   if (hour >= 20 && hour < 22) list = FREE.evening;
   else if (hour >= 7 && hour < 20) list = date.getDay() % 6 === 0 ? FREE.weekend : FREE.workday;
-  return list[Math.floor(date.getTime() / CALM_MS) % list.length];
+  let turn = Math.floor(date.getTime() / CALM_MS);
+  if (isTreeSeason(date)) {
+    list = [...list, 'tree', 'photo'];
+    // These lists divide a day evenly: one step on each day, or the same hours would repeat.
+    turn += Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / (24 * 60 * 60 * 1000));
+  }
+  return list[turn % list.length];
 }
 
 function minutes(text) {
@@ -56,8 +63,11 @@ function inRange(now, [from, to]) {
 const MEALS = new Set(['breakfast', 'lunch', 'dinner']);
 const DISHES_MIN = 5; // the end of a meal goes to washing up, but never more than half of it
 
-function activityAt(date, schedule = DEFAULTS) {
+// birthday: 'DD.MM' or ''. Holidays go before the schedule (see holidays.js).
+function activityAt(date, schedule = DEFAULTS, birthday = '') {
   const now = date.getHours() * 60 + date.getMinutes();
+  const holiday = holidayAt(date, birthday, schedule.sleep.some((r) => inRange(now, r)));
+  if (holiday) return holiday;
   for (const name of Object.keys(DEFAULTS)) {
     const range = schedule[name].find((r) => inRange(now, r));
     if (!range) continue;

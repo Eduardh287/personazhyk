@@ -14,8 +14,10 @@ const EVENTS = [
 const MARK = '/*personazhyk-hook*/';
 const WRAPPER = `${MARK}try{require(process.argv[1]).run()}catch{}`;
 
+// node: a path, or { command, prefix } for another way to run Node (see lib/platform/hook-runtime.js).
 function ourHandler(node, script) {
-  return { type: 'command', command: node, args: ['-e', WRAPPER, script], timeout: 5 };
+  const { command, prefix } = typeof node === 'string' ? { command: node, prefix: [] } : node;
+  return { type: 'command', command, args: [...prefix, '-e', WRAPPER, script], timeout: 5 };
 }
 
 const isOurs = (handler) => Array.isArray(handler?.args) && handler.args.some((a) => String(a).startsWith(MARK));
@@ -51,6 +53,13 @@ function withOurs(settings, node, script) {
   return next;
 }
 
+// The new file takes over the old one's permissions, a fresh one is private: the settings may hold
+// keys. Windows has no such bits.
+function keepMode(file, original, { platform = process.platform, io = fs } = {}) {
+  if (platform === 'win32') return;
+  io.chmodSync(file, original === null ? 0o600 : io.statSync(original).mode & 0o777);
+}
+
 // Returns { changed, backup }. Throws without touching the file if it cannot be understood.
 function editSettings(file, change) {
   let target = file;
@@ -80,7 +89,8 @@ function editSettings(file, change) {
     fs.copyFileSync(target, backup, fs.constants.COPYFILE_EXCL);
   }
   const tmp = `${target}.personazhyk-tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  keepMode(tmp, text === null ? null : target);
   fs.renameSync(tmp, target);
   return { changed: true, backup };
 }
@@ -100,7 +110,12 @@ function status(file, script = path.join(__dirname, 'hook.js')) {
     .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
     .filter(isOurs);
   const same = (a, b) => path.resolve(String(a)).toLowerCase() === path.resolve(b).toLowerCase();
-  const good = (h) => same(h.args[2], script) && (!path.isAbsolute(h.command) || fs.existsSync(h.command));
+  const there = (program) => !path.isAbsolute(program) || fs.existsSync(program);
+  // Before "-e" may stand the program that /bin/sh starts.
+  const good = (h) => {
+    const at = h.args.indexOf('-e');
+    return same(h.args[at + 2], script) && there(h.command) && (at < 1 || there(h.args[at - 1]));
+  };
   if (!EVENTS.some((event) => ours(event).length > 0)) return 'no';
   return EVENTS.every((event) => ours(event).some(good)) ? 'yes' : 'partial';
 }
@@ -127,5 +142,5 @@ function main([action, file, ...rest]) {
   }
 }
 
-module.exports = { EVENTS, WRAPPER, install, remove, status };
+module.exports = { EVENTS, WRAPPER, install, keepMode, remove, status };
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

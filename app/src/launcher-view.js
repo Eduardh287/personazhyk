@@ -1,5 +1,7 @@
 // The settings page. All text from outside (names, commit subjects, paths) goes in as textContent.
-const { GRIDS, petRects } = window.Pet;
+const { GRIDS, PALETTES, petRects } = window.Pet;
+const { SYMBOLS, symbolCells } = window.Symbols;
+const { GROUPS, PREVIEW_MS } = window.Previews;
 const host = window.launcher;
 const $ = (id) => document.getElementById(id);
 const all = (selector) => [...document.querySelectorAll(selector)];
@@ -61,10 +63,116 @@ const HOURS = {
 };
 let shownHours = '';
 
+// The colours a project can have, as pet.js names them.
+const PROJECT_COLORS = {
+  '': 'Авто', teal: 'Бірюзовий', orange: 'Помаранчевий', green: 'Зелений', pink: 'Рожевий',
+  blue: 'Синій', yellow: 'Жовтий', red: 'Червоний', purple: 'Фіолетовий',
+};
+const projectRows = new Map(); // id -> its row
+
+async function editProject(change) {
+  await call(host.set('project', change));
+  const fresh = await call(host.get());
+  if (fresh) render(fresh);
+}
+
+function projectRow(id) {
+  const row = { dot: element('i') };
+  row.name = element('input', {
+    type: 'text', maxLength: 30, placeholder: 'своя назва', ariaLabel: `${id}: своя назва`,
+    onchange: async () => {
+      await editProject({ id, name: row.name.value });
+      row.name.value = row.name.defaultValue; // the cleaned name, also after Enter
+    },
+  });
+  row.color = element('select', { ariaLabel: `${id}: колір`, onchange: () => editProject({ id, color: row.color.value }) },
+    ...Object.entries(PROJECT_COLORS).map(([value, title]) => element('option', { value, textContent: title })));
+  row.symbols = Object.entries(SYMBOLS).map(([symbol, { title }]) => {
+    const canvas = element('canvas', { width: 14, height: 14, ariaHidden: 'true' });
+    const button = element('button', {
+      title, ariaLabel: `${id}: позначка «${title}»`, onclick: () => editProject({ id, symbol }),
+    }, canvas);
+    return { symbol, canvas, button };
+  });
+  row.node = element('div', { className: 'project' }, row.dot, element('b', { textContent: id, title: id }), row.name, row.color,
+    element('div', { className: 'symbols' }, ...row.symbols.map((s) => s.button)));
+  return row;
+}
+
+// Rows are changed in place: rebuilding one would take the focus and the click from the owner.
+function renderProjects(projects) {
+  for (const [id, row] of projectRows) {
+    if (projects.some((p) => p.id === id)) continue;
+    row.node.remove();
+    projectRows.delete(id);
+  }
+  $('no-projects').hidden = projects.length > 0;
+  for (const { id, name, color, picked, symbol: chosen } of projects) {
+    let row = projectRows.get(id);
+    if (!row) {
+      row = projectRow(id);
+      projectRows.set(id, row);
+      $('projects').append(row.node); // new projects are last in the list too
+    }
+    row.dot.className = `dot ${picked ? color : 'auto'}`;
+    row.color.value = picked ? color : '';
+    row.name.defaultValue = name; // what is stored
+    if (document.activeElement !== row.name) row.name.value = name;
+    for (const { symbol, canvas, button } of row.symbols) {
+      button.ariaPressed = String(symbol === chosen);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = PALETTES[picked ? color : 'purple'].body;
+      for (const [x, y] of symbolCells(symbol)) ctx.fillRect(x * 2, y * 2, 2, 2);
+    }
+  }
+}
+
 function element(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
+}
+
+// One button with a small still picture for every animation.
+const tiles = GROUPS.flatMap(([title, list]) => {
+  const grid = element('div', { className: 'tiles' });
+  $('animations').append(element('h2', { textContent: title }), grid);
+  return list.map(([scene, name, pose]) => {
+    const canvas = element('canvas', { ariaHidden: 'true' });
+    const button = element('button', { className: 'tile', onclick: () => { say(''); call(host.preview(scene)); } },
+      canvas, element('span', { textContent: name }));
+    grid.append(button);
+    return { scene, pose, canvas, button };
+  });
+});
+let paintedTiles = '';
+
+function renderAnimations() {
+  const { color } = state.settings;
+  const look = `${color} ${state.festive}`;
+  if (look !== paintedTiles) {
+    paintedTiles = look;
+    for (const { scene, pose, canvas } of tiles) {
+      const grid = GRIDS[scene];
+      const scale = Math.max(2, Math.floor(Math.min(96 / grid.w, 72 / grid.h)));
+      canvas.width = grid.w * scale;
+      canvas.height = grid.h * scale;
+      const ctx = canvas.getContext('2d');
+      for (const [x, y, w, h, fill] of petRects({ scene, color, festive: state.festive, ...pose })) {
+        ctx.fillStyle = fill;
+        ctx.fillRect((x - grid.x) * scale, (y - grid.y) * scale, w * scale, h * scale);
+      }
+    }
+  }
+  const hidden = state.pet !== 'shown';
+  for (const { scene, button } of tiles) {
+    button.disabled = hidden || state.asking;
+    button.ariaPressed = String(scene === state.preview);
+  }
+  $('anim-stop').disabled = !state.preview;
+  $('anim-hint').textContent = hidden ? 'Жучок зараз схований, тому показати анімацію не може.'
+    : state.asking ? 'Claude чекає на вас: анімацію можна буде показати після відповіді.'
+    : `Натисніть на сценку: жучок покаже її ${PREVIEW_MS / 1000} секунд і повернеться до своїх справ. Запитання Claude в сесії цього жучка перериває показ.`;
 }
 
 async function saveHours(schedule) {
@@ -97,8 +205,31 @@ function renderHours(schedule) {
   }));
 }
 
+// Wording that names Windows, for other systems.
+let adapted = false;
+function adapt(platform) {
+  if (adapted || !platform || platform === 'win32') return;
+  adapted = true;
+  $('about-tab').hidden = false;
+  const autostart = document.querySelector('input[data-key="autostart"]');
+  autostart.parentElement.lastChild.textContent = 'Запускати разом із системою';
+  document.querySelector('input[data-key="faceit"]').disabled = true;
+  showAbout();
+}
+
+async function showAbout() {
+  if ($('about').hidden) return;
+  const info = await host.about();
+  if (!info) return;
+  $('about-rows').replaceChildren(...info.rows.map(([label, value]) =>
+    element('tr', {}, element('td', { textContent: label }), element('td', { textContent: value }))));
+  $('about-errors').textContent = info.errors.join('\n') || 'немає';
+}
+setInterval(() => adapted && showAbout(), 3000);
+
 function render(next) {
   state = next;
+  adapt(state.platform);
   const { settings, hooks } = state;
   $('status').textContent = `${PET[state.pet]} ${CLAUDE[state.claude]}`;
   $('toggle').textContent = state.pet === 'stopped' ? 'Показати жучка' : 'Зупинити жучка';
@@ -107,9 +238,13 @@ function render(next) {
   for (const button of all('#colors button')) button.ariaPressed = String(button.dataset.color === settings.color);
   for (const button of all('#browser button')) button.ariaPressed = String(button.dataset.browser === settings.browserMedia);
   if (document.activeElement !== $('name')) $('name').value = settings.name;
+  if (document.activeElement !== $('birthday')) $('birthday').value = settings.birthday;
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
-  $('faceit-hint').textContent = `Поки запущено ${state.faceitProcesses.join(', ')}, жучок схований і не стежить за вікнами та курсором. Якщо FACEIT лишається в треї після закриття, вийдіть із нього повністю.`;
+  $('faceit-hint').textContent = state.platform && state.platform !== 'win32' ? 'Клієнт FACEIT є лише для Windows, тому тут ця галочка нічого не робить.'
+    : `Поки запущено ${state.faceitProcesses.join(', ')}, жучок схований і не стежить за вікнами та курсором. Якщо FACEIT лишається в треї після закриття, вийдіть із нього повністю.`;
   renderHours(state.schedule);
+  renderProjects(settings.projects ?? []); // right after an update the old app sends none
+  renderAnimations();
   const { update } = state;
   $('restart').hidden = !update;
   $('restart').textContent = update?.finishOnRestart ? 'Завершити оновлення' : 'Перезапустити';
@@ -123,13 +258,17 @@ function render(next) {
   drawPets();
 }
 
-for (const button of all('nav button')) {
-  button.addEventListener('click', () => {
-    for (const other of all('nav button')) other.classList.toggle('on', other === button);
-    for (const section of all('section')) section.hidden = section.id !== button.dataset.tab;
-    say('');
-  });
+function showTab(tab) {
+  if (!all('nav button').some((button) => button.dataset.tab === tab)) return;
+  for (const button of all('nav button')) button.classList.toggle('on', button.dataset.tab === tab);
+  for (const section of all('section')) section.hidden = section.id !== tab;
+  say('');
+  if (tab === 'about') showAbout();
 }
+for (const button of all('nav button')) button.addEventListener('click', () => showTab(button.dataset.tab));
+host.onTab(showTab);
+showTab(location.hash.slice(1));
+$('anim-stop').addEventListener('click', () => call(host.preview(null)));
 
 $('toggle').addEventListener('click', () => call(host.action(state.pet === 'stopped' ? 'show' : 'stop')));
 for (const id of ['shortcut', 'quit', 'connect', 'disconnect', 'restart']) {
@@ -140,6 +279,12 @@ for (const button of all('#browser button')) button.addEventListener('click', ()
 $('name').addEventListener('change', async () => {
   await call(host.set('name', $('name').value));
   $('name').blur(); // show the cleaned name
+  call(host.get()).then((fresh) => fresh && render(fresh));
+});
+$('birthday').addEventListener('change', async () => {
+  say('');
+  await call(host.set('birthday', $('birthday').value));
+  $('birthday').blur(); // show what is stored
   call(host.get()).then((fresh) => fresh && render(fresh));
 });
 for (const box of all('input[data-key]')) box.addEventListener('change', () => call(host.set(box.dataset.key, box.checked)));

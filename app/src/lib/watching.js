@@ -14,7 +14,8 @@ const APP_EXES = [
   ['microsoft.zunemusic', 'microsoft.media.player'],
   ['microsoft.zunevideo', 'video.ui'],
 ];
-const PLAYERS = ['vlc.exe', 'mpc-hc.exe', 'mpc-hc64.exe', 'mpc-be64.exe', 'mpv.exe', 'potplayermini64.exe'];
+const PLAYERS = ['vlc.exe', 'mpc-hc.exe', 'mpc-hc64.exe', 'mpc-be64.exe', 'mpv.exe', 'potplayermini64.exe',
+  'vlc', 'mpv', 'totem', 'celluloid', 'smplayer', 'haruna', 'dragon']; // Linux names have no ".exe"
 
 const norm = (p) => String(p ?? '').toLowerCase().replace(/\//g, '\\');
 const baseName = (p) => norm(p).split('\\').pop();

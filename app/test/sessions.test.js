@@ -4,9 +4,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { TAIL, describe, titleFromTranscript } = require('../hook/hook');
-const { createTracker } = require('../src/lib/states');
+const { createTracker, OPEN_TTL } = require('../src/lib/states');
 const { SHOWN, shortLabel, createRoster } = require('../src/lib/roster');
-const { stepManager } = require('../src/lib/manager');
+const { REMEMBERED, remember, editProject, paint } = require('../src/lib/projects');
+const { CLEAR, ENTRY_GAP, stepManager, stepManagers, wrapName, spreadLabels } = require('../src/lib/manager');
+const { SYMBOLS, symbolCells } = require('../src/lib/symbols');
+const { DESK, rowLayout } = require('../src/lib/helpers');
 const { PALETTES, GRIDS, petRects } = require('../src/pet');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-sessions-'));
@@ -30,7 +33,7 @@ test('the title comes from the input, else from the title records of the transcr
   const made = transcript('b', [{ type: 'ai-title', aiTitle: 'Made up title' }]);
   assert.deepStrictEqual(titleFromTranscript(made), { title: 'Made up title', source: 'ai' });
   assert.strictEqual(describe({ transcript_path: made }).session_title_source, 'ai');
-  const event = describe({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, cwd: 'C:\\work\\my-app', prompt: 'SECRET' });
+  const event = describe({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, cwd: 'C:\\work\\my-app', prompt: 'SECRET' }, {});
   assert.deepStrictEqual(event, { hook_event_name: 'Stop', session_id: 's', session_title: 'Renamed now', session_folder: 'my-app' });
   assert.strictEqual(describe({ session_title: 'From input', transcript_path: file }).session_title, 'From input');
   // nothing of a hook input's other fields, and failures are silent
@@ -63,24 +66,30 @@ test('the tracker lists busy sessions with their names and helpers', () => {
   assert.deepStrictEqual(tracker.active(7).map((s) => s.id), ['a']);
 });
 
-const session = (id, extra) => ({ id, state: 'work', since: 0, title: `name-${id}`, helpers: [], ...extra });
-
+const session = (id, extra) => ({ id, state: 'work', since: 0, title: `name-${id}`, folder: `p-${id}`, helpers: [], ...extra });
 test('one session keeps the pet as it was; more get bugs, colours and names of their own', () => {
   const roster = createRoster();
   let view = roster.update([session('a')], [], 'purple');
-  assert.deepStrictEqual([view.state, view.label, view.desks, view.manager], ['work', null, [], false]);
+  assert.deepStrictEqual([view.state, view.label, view.desks], ['work', 'name-a', []]);
+  assert.deepStrictEqual(view.managers.map((m) => [m.key, m.name, m.color, m.symbol]), [['p-a', 'p-a', 'purple', 'star']]);
+  assert.deepStrictEqual(view.own, { id: 'a', project: 'p-a', asking: false });
   view = roster.update([session('a'), session('b', { state: 'ask' }), session('c', { helpers: ['h'] })], ['h'], 'purple');
-  assert.deepStrictEqual([view.state, view.label, view.manager], ['work', 'name-a', true]);
+  assert.deepStrictEqual([view.state, view.label], ['work', 'name-a']);
+  assert.deepStrictEqual(view.managers.map((m) => m.key), ['p-a', 'p-b', 'p-c']);
+  assert.deepStrictEqual(view.managers.map((m) => m.color), [view.color, view.desks[0].color, view.desks[1].color]);
   assert.deepStrictEqual(view.desks.map((d) => [d.id, d.asking]), [['b', true], ['c', false]]);
   const colors = view.desks.map((d) => d.color);
-  assert.strictEqual(new Set([...colors, 'purple']).size, 3);
-  assert.deepStrictEqual(view.helpers, [{ id: 'h', color: colors[1] }]);
+  assert.strictEqual(new Set([view.color, ...colors]).size, 3);
+  const { projects } = view;
+  assert.deepStrictEqual(view.helpers, [{ id: 'h', project: 'p-c', color: colors[1] }]);
   // the pet's session ends: it takes over the next; the others keep their colours
-  view = roster.update([session('b'), session('c')], [], 'purple');
+  view = roster.update([session('b'), session('c')], [], 'purple', projects);
   assert.deepStrictEqual([view.label, view.desks.map((d) => [d.id, d.color])], ['name-b', [['c', colors[1]]]]);
-  // a session that pauses comes back in its colour
-  roster.update([session('b')], [], 'purple');
-  assert.strictEqual(roster.update([session('b'), session('c')], [], 'purple').desks[0].color, colors[1]);
+  assert.strictEqual(view.projects, projects); // nothing new to save
+  // one project alone has the owner's colour; with company it gets its own back, also after a restart
+  assert.strictEqual(roster.update([session('c')], [], 'purple', projects).color, 'purple');
+  view = createRoster().update([session('c'), session('b')], [], 'purple', JSON.parse(JSON.stringify(projects)));
+  assert.deepStrictEqual([view.color, view.desks[0].color], [colors[1], colors[0]]);
 });
 
 test('at most five bugs and a count; a waiting session is always among them', () => {
@@ -89,16 +98,229 @@ test('at most five bugs and a count; a waiting session is always among them', ()
   let view = roster.update(many, [], 'teal');
   assert.strictEqual(view.desks.length, SHOWN - 1);
   assert.strictEqual(view.extra, many.length - SHOWN);
-  assert.ok(view.desks.every((d) => d.color !== 'teal' && PALETTES[d.color]));
+  assert.ok(view.desks.every((d) => d.color !== view.color && PALETTES[d.color]));
   many[7] = session('h', { state: 'ask' });
   view = roster.update(many, [], 'teal');
   assert.ok(view.desks.some((d) => d.id === 'h' && d.asking));
 });
 
-test('labels fall back to the folder and are cut short', () => {
-  assert.strictEqual(shortLabel({ folder: 'app' }), 'app');
-  assert.strictEqual(shortLabel({}), 'Claude');
-  assert.strictEqual(shortLabel({ title: 'A very long session name' }), 'A very long\u2026');
+test('a label is the title, else the number of the session in its project', () => {
+  assert.strictEqual(shortLabel(undefined), 'Claude');
+  assert.strictEqual(shortLabel('A very long session name'), 'A very long\u2026');
+  const roster = createRoster();
+  const bare = (id, folder = 'app') => session(id, { title: undefined, folder });
+  const open = new Set(['a', 'b', 'c', 'd']);
+  const labels = (list) => {
+    const view = roster.update(list, [], 'purple', [], open);
+    return [view.label, ...view.desks.map((d) => d.label)];
+  };
+  assert.deepStrictEqual(labels([bare('a')]), [null]); // alone and untitled: the pet's own name
+  assert.deepStrictEqual(labels([bare('a'), bare('b'), bare('c', 'App')]), ['гілка 1', 'гілка 2', 'гілка 3']);
+  assert.deepStrictEqual(labels([bare('b'), bare('c')]), ['гілка 2', 'гілка 3']); // a is idle, still open
+  assert.deepStrictEqual(labels([bare('b'), bare('c'), bare('a')]), ['гілка 2', 'гілка 3', 'гілка 1']);
+  open.delete('a'); // closed: its number is free
+  assert.deepStrictEqual(labels([bare('b'), bare('d')]), ['гілка 2', 'гілка 1']);
+  // the project's own name as a title says nothing; another project counts from one
+  assert.deepStrictEqual(labels([session('b', { title: 'app', folder: 'app' }), bare('e', 'other')]), ['гілка 2', 'гілка 1']);
+  // without a folder, as before
+  assert.deepStrictEqual(labels([session('x', { folder: undefined })]), [null]);
+  assert.deepStrictEqual(labels([bare('x', null), session('y', { folder: undefined })]), ['Claude', 'name-y']);
+});
+
+test('a project has one manager while it has a bug; hidden and folderless sessions have none', () => {
+  const roster = createRoster();
+  const many = 'abcdefg'.split('').map((id) => session(id));
+  let view = roster.update(many, [], 'teal');
+  assert.deepStrictEqual(view.managers.map((m) => m.key), ['p-a', 'p-b', 'p-c', 'p-d', 'p-e']);
+  many[6] = session('g', { helpers: ['h'] }); // counted in the badge, but its helper is shown
+  view = roster.update(many, ['h'], 'teal', view.projects);
+  assert.ok(view.managers.some((m) => m.key === 'p-g'));
+  view = createRoster().update([session('a', { folder: undefined, helpers: ['h'] })], ['h'], 'teal');
+  assert.deepStrictEqual([view.managers, view.own], [[], null]);
+});
+
+test('the tracker knows which sessions are still open', () => {
+  const tracker = createTracker();
+  const event = (session_id, hook_event_name, now) => tracker.apply({ session_id, hook_event_name }, now);
+  event('a', 'UserPromptSubmit', 1);
+  event('b', 'UserPromptSubmit', 2);
+  event('a', 'Stop', 3);
+  assert.deepStrictEqual([tracker.active(4).map((s) => s.id), [...tracker.alive(4)]], [['b'], ['a', 'b']]);
+  event('a', 'SessionEnd', 5);
+  assert.deepStrictEqual([...tracker.alive(6)], ['b']);
+  assert.deepStrictEqual([...tracker.alive(OPEN_TTL + 10)], []);
+});
+
+test('the owner picks a symbol from our own set', () => {
+  assert.strictEqual(Object.keys(SYMBOLS).length, 8);
+  for (const [id, { title, rows }] of Object.entries(SYMBOLS)) {
+    assert.ok(title && rows.length === 7 && rows.every((row) => /^[.#]{7}$/.test(row)), id);
+  }
+  assert.deepStrictEqual(symbolCells('nonsense'), symbolCells('star'));
+  let list = editProject(remember([], ['one']), { id: 'one', symbol: 'heart' });
+  list = editProject(list, { id: 'one', name: 'Квітникарство та городництво' });
+  assert.deepStrictEqual([list[0].symbol, list[0].name], ['heart', 'Квітникарство та городництво']);
+  assert.strictEqual(editProject(list, { id: 'one', name: 'x'.repeat(40) })[0].name, 'x'.repeat(30));
+  const [manager] = createRoster().update([session('a', { folder: 'One' })], [], 'pink', list).managers;
+  assert.deepStrictEqual([manager.name, manager.symbol], [list[0].name, 'heart']);
+  for (const symbol of ['none', 'constructor', 5]) assert.throws(() => editProject(list, { id: 'one', symbol }));
+});
+
+test('a name takes two lines at most', () => {
+  const wrap = (name) => wrapName(name, (text) => [...text].length, 13, 14);
+  assert.deepStrictEqual(wrap('app'), ['app']);
+  assert.deepStrictEqual(wrap('Квітникарство та городництво'), ['Квітникарство', 'та городництво']);
+  assert.deepStrictEqual(wrap('a'.repeat(40)), ['a'.repeat(13), `${'a'.repeat(13)}\u2026`]);
+  assert.deepStrictEqual(wrap('one two three four five six seven'), ['one two three', 'four five six\u2026']);
+  assert.deepStrictEqual(wrap('ab cdefghijklmnopqrstuvw'), ['ab cdefghijkl', 'mnopqrstuvw']); // only so it all fits
+});
+
+test('a full list of projects never forgets a busy one', () => {
+  const full = Array.from({ length: REMEMBERED }, (_, i) => ({ id: `p${i}`, name: 'mine', color: 'red', picked: true, symbol: 'moon' }));
+  const list = remember(full, ['new']); // every old one was touched by the owner: the oldest goes
+  assert.deepStrictEqual([list.length, list[0].id, list.at(-1).id], [REMEMBERED, 'p1', 'new']);
+  const ids = Array.from({ length: REMEMBERED + 2 }, (_, i) => `b${i}`);
+  assert.deepStrictEqual(remember(full, ids).map((p) => p.id), ids); // more busy ones than fit: all kept
+  const view = createRoster().update(ids.map((id) => session(id, { folder: id })), [], 'pink', full);
+  assert.deepStrictEqual(view.managers.map((m) => [m.name, m.symbol]), ids.slice(0, SHOWN).map((id) => [id, 'star']));
+});
+
+test('labels move apart and stay inside their room', () => {
+  const at = (...centres) => centres.map((centre) => ({ centre, width: 90 }));
+  assert.deepStrictEqual(spreadLabels(at(100, 180), 0, 500), [100, 192]);
+  assert.deepStrictEqual(spreadLabels(at(480, 10), 0, 500), [455, 45]);
+  assert.deepStrictEqual(spreadLabels(at(440, 450), 0, 500), [363, 455]);
+});
+
+test('managers keep to their own desks and never stop on top of each other', () => {
+  const desk = (key, project, x) => ({ key, project, x, ready: true });
+  const desks = [desk('a', 'one', 100), desk('b', 'two', 180), desk('c', 'two', 260), desk('d', 'one', 340)];
+  const team = (key) => ({ key, color: 'teal', name: key, symbol: 'star' });
+  let managers = new Map();
+  let now = 0;
+  let seed = 1;
+  const rng = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const visited = { one: new Set(), two: new Set() };
+  const run = (ms, teams) => {
+    for (const end = now + ms; now < end; now += 50) {
+      managers = stepManagers(managers, { now, teams, desks, from: 900, rng });
+      for (const [key, m] of managers) if (m.action) visited[key].add(m.key);
+      const [first, second] = [...managers.values()];
+      if (first?.action && second?.action) assert.ok(Math.abs(first.x - second.x) >= CLEAR, `${first.x} ${second.x}`);
+    }
+  };
+  run(50, [team('one'), team('two')]);
+  assert.deepStrictEqual([...managers.keys()], ['one']); // the second waits for the first to get going
+  run(ENTRY_GAP / 0.12 + 200, [team('one'), team('two')]);
+  assert.strictEqual(managers.size, 2);
+  run(90000, [team('one'), team('two')]);
+  assert.deepStrictEqual([[...visited.one].sort(), [...visited.two].sort()], [['a', 'd'], ['b', 'c']]);
+  run(10000, [team('two')]); // the first project is done
+  assert.deepStrictEqual([...managers.keys()], ['two']);
+  run(10000, []);
+  assert.strictEqual(managers.size, 0);
+});
+
+test('a manager turns to the desk on its left', () => {
+  const desks = [{ key: 'a', x: 100, ready: true, flip: true }];
+  let m = null;
+  for (let now = 0; now <= 2400; now += 50) m = stepManager(m, { now, present: true, desks, from: 300 });
+  assert.deepStrictEqual([m.action, m.flip], ['paper', true]);
+});
+
+test('the manager of the pet\'s project has a place beside the pet, on the screen', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  for (const x of [0, 30, 600, 1300, 1830, 1866]) {
+    const pet = { x, y: 944, width: 54, height: 51 };
+    const { bounds, desks, petSpot, petFlip } = rowLayout(pet, area, 36, { desks: 2, boss: true });
+    const middle = bounds.x + petSpot + 36;
+    assert.ok(middle - 27 >= 0 && middle + 27 <= 1920, `on screen at ${x}`);
+    assert.strictEqual(Math.abs(middle - (x + 27)), 66, `beside the pet at ${x}`);
+    assert.strictEqual(petFlip, middle > x + 27);
+    const room = petFlip ? 1920 - (x + 27) : x + 27; // on its side of the pet, for its whole name
+    assert.ok(room >= 36 + 116, `name at ${x}`);
+    const far = x + 27 + (petFlip ? 1 : -1) * (36 + 116); // the far end of that name
+    assert.ok(far >= bounds.x && far <= bounds.x + bounds.width, `window at ${x}`);
+    for (const left of desks) assert.ok(Math.abs(left - 26 - petSpot) >= DESK.width / 2, `desk at ${x}`);
+  }
+});
+
+test('in a feast at work the manager stands by the pet, which is right of the middle', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  for (const x of [0, 600, 1300]) {
+    const feast = { x, y: 968, width: 210, height: 72 };
+    const { bounds, petSpot, petFlip } = rowLayout(feast, area, 105, { desks: 2, boss: true, right: 69 });
+    const pet = x + 105 + 69;
+    assert.strictEqual(bounds.x + petSpot + 36 - pet, 66, `at ${x}`);
+    assert.strictEqual(petFlip, true);
+  }
+});
+
+test('sessions of one project share its colour and sit together', () => {
+  const roster = createRoster();
+  const at = (id, folder, extra) => session(id, { folder, ...extra });
+  let view = roster.update([at('a', 'one', { helpers: ['h'] }), at('b', 'one')], ['h'], 'pink');
+  assert.deepStrictEqual([view.color, view.desks[0].color, view.helpers[0].color], ['pink', 'pink', 'pink']);
+  view = roster.update([at('a', 'one', { helpers: ['h'] }), at('b', 'two'), at('c', 'one'), at('d', 'Two')], ['h'], 'pink', view.projects);
+  assert.deepStrictEqual(view.desks.map((d) => d.id), ['c', 'b', 'd']); // the pet's project is next to the pet
+  const [c, b, d] = view.desks.map((desk) => desk.color);
+  assert.deepStrictEqual([c, d, view.helpers[0].color], [view.color, b, view.color]);
+  assert.notStrictEqual(b, c);
+  assert.deepStrictEqual(view.projects.map((p) => p.id), ['one', 'two']);
+});
+
+test('the owner renames a project and picks its colour', () => {
+  let list = remember([], ['one', 'two']);
+  list = editProject(list, { id: 'one', name: '  Город\n ' });
+  list = editProject(list, { id: 'two', color: 'red' });
+  assert.deepStrictEqual(list.map((p) => [p.name, p.color, p.picked]), [['Город', 'teal', false], ['', 'red', true]]);
+  assert.strictEqual(paint(list, ['two'], 'pink').get('two'), 'red'); // also when it is the only one
+  list = editProject(list, { id: 'one', color: 'red' });
+  assert.deepStrictEqual([...paint(list, ['one', 'two'], 'pink').values()], ['red', 'red']); // the owner's word
+  assert.strictEqual(editProject(list, { id: 'two', color: '' })[1].picked, false);
+  const view = createRoster().update([session('a', { folder: 'one' }), session('b', { folder: 'two' })], [], 'pink', list);
+  assert.deepStrictEqual([view.label, view.managers.map((m) => m.name)], ['name-a', ['Город', 'two']]);
+  for (const bad of [null, { id: 'none', name: 'x' }, { id: 'one', color: 'black' }, { id: 'one' }]) assert.throws(() => editProject(list, bad));
+});
+
+test('a picked colour moves only the project that had it, for good', () => {
+  const ids = ['one', 'two', 'three'];
+  const list = editProject(remember([], ids), { id: 'three', color: 'teal' });
+  assert.deepStrictEqual(list.map((p) => p.color), ['green', 'orange', 'teal']);
+  const all = paint(list, ids, 'purple');
+  for (const id of ['one', 'two']) assert.strictEqual(paint(list, ['one', 'two'], 'purple').get(id), all.get(id));
+});
+
+test('a stand-in colour does not push a third project off its own', () => {
+  const of = (id, color) => ({ id, name: '', color, picked: false });
+  const colors = paint([of('a', 'teal'), of('b', 'teal'), of('c', 'orange')], ['a', 'b', 'c'], 'purple');
+  assert.deepStrictEqual([...colors.values()], ['teal', 'green', 'orange']);
+});
+
+test('many projects: distinct colours while they can be, and the list stays short', () => {
+  const ids = Array.from({ length: REMEMBERED + 5 }, (_, i) => `p${i}`);
+  let list = editProject(remember([], ['keep']), { id: 'keep', name: 'mine' });
+  for (const id of ids) list = remember(list, [id]);
+  assert.strictEqual(list.length, REMEMBERED);
+  assert.ok(list.some((p) => p.id === 'keep') && list.some((p) => p.id === ids.at(-1)));
+  const busy = list.slice(0, 8).map((p) => p.id);
+  assert.strictEqual(new Set(paint(list, busy, 'purple').values()).size, 8);
+});
+
+test('the project is the repository, else the folder; a worktree belongs to its repository', () => {
+  const root = path.join(dir, 'repo');
+  const deep = path.join(root, 'src', 'deep');
+  fs.mkdirSync(path.join(root, '.git', 'worktrees', 'w'), { recursive: true });
+  fs.mkdirSync(deep, { recursive: true });
+  const tree = path.join(dir, 'elsewhere', 'brave-name');
+  fs.mkdirSync(tree, { recursive: true });
+  fs.writeFileSync(path.join(tree, '.git'), `gitdir: ${path.join(root, '.git', 'worktrees', 'w').replace(/\\/g, '/')}\n`);
+  const plain = path.join(dir, 'plain');
+  fs.mkdirSync(plain);
+  const project = (cwd, env = {}) => describe({ cwd }, env).session_folder;
+  assert.deepStrictEqual([project(root), project(deep), project(tree), project(plain)], ['repo', 'repo', 'repo', 'plain']);
+  assert.strictEqual(project(plain, { CLAUDE_PROJECT_DIR: deep }), 'repo'); // where the session started
+  assert.strictEqual(describe({ hook_event_name: 'SessionEnd', cwd: root }, {}).session_folder, undefined);
 });
 
 test('the manager comes, gives each newcomer a paper, sometimes scolds, and leaves', () => {
@@ -129,10 +351,12 @@ test('the manager comes, gives each newcomer a paper, sometimes scolds, and leav
   assert.strictEqual(m, null);
 });
 
-test('the manager is grey in a blue jacket and a red tie, inside its window', () => {
-  const colours = petRects({ scene: 'manager' }).map((r) => r[4]);
-  for (const c of ['#A3A19B', '#23315E', '#D62B2B']) assert.ok(colours.includes(c), c);
+test('a manager has its project\'s colour, a blue jacket and a red tie, inside its window', () => {
+  const colours = petRects({ scene: 'manager', color: 'teal' }).map((r) => r[4]);
+  for (const c of [PALETTES.teal.body, PALETTES.teal.dark, '#23315E', '#D62B2B']) assert.ok(colours.includes(c), c);
   assert.ok(!colours.includes('#7F77DD'));
+  const grey = petRects({ scene: 'manager', grey: true, color: 'teal' }).map((r) => r[4]);
+  assert.ok(grey.includes('#A3A19B') && grey.includes('#23315E') && !grey.includes(PALETTES.teal.body));
   const grid = GRIDS.manager;
   for (const frame of [{ moving: true, t: 0.5, paper: true }, { paper: true, given: 1 }, { scold: true, t: 1 }]) {
     for (const [x, y, w, h] of petRects({ scene: 'manager', ...frame })) {

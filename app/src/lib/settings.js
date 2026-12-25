@@ -1,22 +1,29 @@
 const fs = require('node:fs');
 const { NEW_FLOWER, checkFlower } = require('./flower');
+const { NAME_MAX, PROJECT_NAME_MAX, cleanName } = require('./names');
+const { DEFAULT_SYMBOL, isSymbol } = require('./symbols');
+const { SESSION_COLORS, REMEMBERED } = require('./projects');
+const { cleanBirthday } = require('./holidays');
 
 const COLORS = ['purple', 'teal', 'blue', 'pink'];
-const NAME_MAX = 12;
 const BROWSER_MEDIA = ['video', 'music']; // what browser playback counts as
 
 const DEFAULTS = Object.freeze({
   x: null, y: null, hideOnFullscreen: true, calm: false,
-  color: 'purple', name: '', browserMedia: 'video', sound: true, faceit: true, flower: NEW_FLOWER,
+  color: 'purple', name: '', projects: Object.freeze([]), browserMedia: 'video', sound: true, faceit: true, flower: NEW_FLOWER,
+  birthday: '', // 'DD.MM'; empty: none
   // Edited by hand only. FACEIT.exe is the file name of the installed FACEIT client.
   faceitProcesses: Object.freeze(['FACEIT.exe']),
 });
 
-// One line, no control or text-direction characters, at most NAME_MAX characters.
-function cleanName(value) {
-  if (typeof value !== 'string') return '';
-  const text = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim();
-  return [...text].slice(0, NAME_MAX).join('').trim();
+function checkProjects(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((p) => typeof p?.id === 'string' && p.id && p.id.length <= 200 && SESSION_COLORS.includes(p.color))
+    .slice(-REMEMBERED)
+    .map((p) => ({
+      id: p.id, name: cleanName(p.name, PROJECT_NAME_MAX), color: p.color, picked: p.picked === true,
+      symbol: isSymbol(p.symbol) ? p.symbol : DEFAULT_SYMBOL,
+    }));
 }
 
 const isProcessName = (value) => typeof value === 'string' && /^[\w .()-]{1,60}\.exe$/i.test(value);
@@ -37,8 +44,10 @@ function loadSettings(file) {
     calm: typeof data.calm === 'boolean' ? data.calm : DEFAULTS.calm,
     color: COLORS.includes(data.color) ? data.color : DEFAULTS.color,
     name: cleanName(data.name),
+    projects: checkProjects(data.projects),
     browserMedia: BROWSER_MEDIA.includes(data.browserMedia) ? data.browserMedia : DEFAULTS.browserMedia,
     flower: checkFlower(data.flower),
+    birthday: cleanBirthday(data.birthday) ?? DEFAULTS.birthday,
     sound: typeof data.sound === 'boolean' ? data.sound : DEFAULTS.sound,
     faceit: typeof data.faceit === 'boolean' ? data.faceit : DEFAULTS.faceit,
     faceitProcesses: Array.isArray(data.faceitProcesses) && data.faceitProcesses.length <= 5

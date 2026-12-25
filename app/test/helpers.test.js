@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { MAX, SEAT, progress, updateCrew, rowLayout, walkTime, bubbleRects, ballAt } = require('../src/lib/helpers');
+const { MAX, SEAT, progress, updateCrew, seatInOrder, rowLayout, walkTime, bubbleRects, ballAt } = require('../src/lib/helpers');
 const { createTracker, WORK_TTL } = require('../src/lib/states');
 
 const walk = () => 1000;
@@ -25,6 +25,14 @@ test('helpers that start together set off one after another', () => {
   assert.deepStrictEqual(crew.map((h) => h.entered), [1000, 1600, 2200]);
   assert.strictEqual(progress(crew[2], 1500), 0);
   assert.strictEqual(updateCrew(crew, ['a', 'b'], 1100, walk).length, 2); // never set off: just gone
+});
+
+test('bugs that stay are seated in the given order, around one walking away', () => {
+  let crew = updateCrew([], ['a', 'b', 'c'], 0, walk);
+  crew = updateCrew(crew, ['b', 'c'], 5000, walk); // a leaves seat 0
+  const seated = seatInOrder(crew, ['c', 'b']);
+  assert.deepStrictEqual(seated.map((h) => [h.id, h.seat]), [['a', 0], ['b', 2], ['c', 1]]);
+  assert.deepStrictEqual(seatInOrder(updateCrew(seated, ['b', 'c'], 9000, walk), ['c', 'b']).map((h) => [h.id, h.seat]), [['b', 1], ['c', 0]]);
 });
 
 test('walking in and out, also when stopped halfway', () => {

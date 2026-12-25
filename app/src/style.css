@@ -3,9 +3,9 @@ html, body { margin: 0; overflow: hidden; background: transparent; }
 canvas { display: block; position: absolute; left: 0; bottom: 0; touch-action: none; }
 /* The pet's name, right above whatever the pet is doing. */
 #name {
-  position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  position: absolute; left: 50%; transform: translateX(-50%); white-space: pre; text-align: center;
   padding: 0 5px; border-radius: 7px; background: rgba(255, 255, 255, 0.92); color: #1B1644;
   font: 600 11px/14px "Segoe UI", sans-serif; user-select: none;
 }
 /* A session's name must leave room for the label of the desk beside the pet. */
-#name.narrow { box-sizing: border-box; max-width: 70px; overflow: hidden; text-overflow: ellipsis; }
+#name.narrow { box-sizing: border-box; max-width: 72px; overflow: hidden; text-overflow: ellipsis; padding: 0 3px; font-size: 10px; }

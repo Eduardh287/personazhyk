@@ -10,8 +10,10 @@
   <nav>
     <button data-tab="home" class="on">Головна</button>
     <button data-tab="look">Вигляд</button>
+    <button data-tab="anim">Анімації</button>
     <button data-tab="behave">Поведінка</button>
     <button data-tab="claude">Claude</button>
+    <button data-tab="about" id="about-tab" hidden>Про систему</button>
   </nav>
   <main>
     <section id="home">
@@ -52,6 +54,16 @@
       <h2>Ім'я</h2>
       <input id="name" type="text" maxlength="12" placeholder="без імені">
       <p class="hint">До 12 символів. Показується маленьким підписом над жучком.</p>
+      <h2>Проєкти</h2>
+      <div id="projects"><p class="hint" id="no-projects">Ще не було жодної сесії.</p></div>
+      <p class="hint">Проєкт - це тека git-репозиторію, в якій почалася сесія (без репозиторію - сама тека). Він з'являється тут, коли сесія вперше працює. Його можна назвати по-своєму (до 30 символів), дати йому колір і позначку. Позначка й назва показуються над менеджером проєкту. «Авто»: поки проєкт один, жучок лишається вашого кольору; коли їх кілька, кожен має свій.</p>
+    </section>
+
+    <section id="anim" hidden>
+      <h1>Анімації</h1>
+      <p class="hint" id="anim-hint"></p>
+      <div class="buttons"><button id="anim-stop">Зупинити</button></div>
+      <div id="animations"></div>
     </section>
 
     <section id="behave" hidden>
@@ -62,6 +74,9 @@
       <p class="hint" id="faceit-hint"></p>
       <label><input type="checkbox" data-key="calm">Спокійний режим (без переміщень)</label>
       <label><input type="checkbox" data-key="hideOnFullscreen">Ховати на повному екрані</label>
+      <h2>День народження</h2>
+      <input id="birthday" type="text" maxlength="5" placeholder="ДД.ММ" aria-label="День народження: день і місяць">
+      <p class="hint">Необов'язково. О 10:00 жучок відкриє подарунок, а з 17:00 до 23:00 буде свято з тортом. 29 лютого в невисокосні роки святкується 28-го. Порожньо - без дня народження.</p>
       <h2>Браузер: відео чи музика</h2>
       <div class="buttons" id="browser">
         <button data-browser="video">Відео</button>
@@ -81,12 +96,21 @@
         <button id="connect" class="primary">Підключити</button>
         <button id="disconnect">Відключити</button>
       </div>
-      <p class="hint">Жучок отримує лише назву події, номери сесії та субагента, тип субагента, назву інструмента, тип сповіщення, назву сесії та назву робочої теки. Назву сесії hook бере з події або зі службових записів файлу розмови. Перед зміною файлу буде запит підтвердження.</p>
+      <p class="hint">Жучок отримує лише назву події, номери сесії та субагента, тип субагента, назву інструмента, тип сповіщення, назву сесії та назву теки проєкту (не шлях). Назву сесії hook бере з події або зі службових записів файлу розмови. Перед зміною файлу буде запит підтвердження.</p>
+    </section>
+
+    <section id="about" hidden>
+      <h1>Про систему</h1>
+      <table id="about-rows"></table>
+      <h3>Останні помилки</h3>
+      <pre id="about-errors"></pre>
     </section>
 
     <p id="message" role="status"></p>
   </main>
   <script src="pet.js"></script>
+  <script src="previews.js"></script>
+  <script src="lib/symbols.js"></script>
   <script src="launcher-view.js"></script>
 </body>
 </html>

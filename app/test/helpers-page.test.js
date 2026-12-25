@@ -1,0 +1,71 @@
+// The helpers window's page, run against a canvas that only notes what is painted.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const SCRIPTS = ['pet.js', 'lib/helpers.js', 'lib/manager.js', 'lib/symbols.js', 'helpers.js'];
+const ORANGE = '#E8890C';
+
+function openPage(dpr) {
+  let painted = [];
+  let receive = null;
+  let clock = 0;
+  let box = null;
+  const ctx = {
+    clearRect: () => { painted = []; },
+    fillRect: (x, y, w, h) => painted.push({ rect: [x, y, w, h], color: ctx.fillStyle }),
+    fillText: (text) => painted.push({ text }),
+    measureText: (text) => ({ width: text.length * 6 * dpr }),
+    beginPath() {}, roundRect: (...args) => { box = args; }, fill: () => painted.push({ pill: true, box }),
+  };
+  const page = {
+    devicePixelRatio: dpr, innerWidth: 700, innerHeight: 108,
+    petHost: { onCrew: (callback) => { receive = callback; } },
+  };
+  const context = vm.createContext({
+    window: page,
+    document: { getElementById: () => ({ getContext: () => ctx, style: {} }) },
+    Date: { now: () => clock },
+    performance: { now: () => clock },
+    setTimeout() {}, clearTimeout() {}, requestAnimationFrame() {}, cancelAnimationFrame() {},
+  });
+  for (const name of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', name), 'utf8'), context);
+  return {
+    show(message, at) {
+      clock = at;
+      receive(message);
+      return painted;
+    },
+  };
+}
+
+test('a «?» is painted over every name, and the symbol has no seams', () => {
+  const desk = { id: 'b', project: 'p', color: 'orange', label: 'гілка 1', asking: true, askedAt: 0, seat: 0, entered: 0, left: null, walk: 800 };
+  const message = {
+    crew: [], desks: [desk], seats: [], deskSeats: [300], badge: 0, extra: 0, from: 700, origin: 0, pet: 420, petHalf: 36,
+    petSpot: 450, petFlip: true, width: 700, own: null,
+    managers: [{ key: 'p', color: 'teal', name: 'Садівнича книга про троянди', symbol: 'star' }],
+  };
+  const page = openPage(1.25);
+  let frame;
+  for (let at = 1000; at <= 9000; at += 100) {
+    frame = page.show(message, at);
+    const lastName = frame.findLastIndex((op) => op.text || op.pill);
+    const question = frame.slice(-4);
+    assert.ok(question.every((op) => op.color === ORANGE) && lastName < frame.length - 7, `at ${at}`);
+  }
+  // Standing at the waiting desk, its name has stepped aside: left of the bubble.
+  const bubble = Math.min(...frame.slice(-7).map((op) => op.rect[0]));
+  const pillBox = frame.findLast((op) => op.pill).box;
+  assert.ok(pillBox[0] + pillBox[2] <= bubble, `${pillBox} ${bubble}`);
+  // The manager has come: its symbol is between its pill and the first line of its name.
+  const first = frame.findIndex((op) => op.text?.startsWith('Садівнича'));
+  const pill = frame.slice(0, first).findLastIndex((op) => op.pill);
+  const cells = frame.slice(pill + 1, first).map((op) => op.rect);
+  const [x, y] = [Math.min(...cells.map((c) => c[0])), Math.min(...cells.map((c) => c[1]))];
+  const row = cells.filter((c) => c[1] === cells.find((o) => o[1] > y + 1 && o[0] === x)[1]); // the full row of the star
+  assert.strictEqual(row.length, 7);
+  for (let i = 1; i < row.length; i++) assert.strictEqual(row[i][0], row[i - 1][0] + row[i - 1][2]);
+});

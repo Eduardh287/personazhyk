@@ -38,9 +38,11 @@ function sceneBounds(home, base, size, workAreas) {
   return { ...clampPosition(pos, size, workAreas), ...size };
 }
 
-// The other way round: where the home box is, given a scene window.
-function homeOf(bounds, base) {
-  return { x: Math.round(bounds.x + (bounds.width - base.width) / 2), y: bounds.y + bounds.height - base.height };
+// The home after a drag: the pet's spot moved as far as the cursor went. Not read off the window,
+// which the edge of the screen may have pushed inwards. null: a click, the cursor did not move.
+function dragHome(spot, from, to, base, workAreas) {
+  if (from.x === to.x && from.y === to.y) return null;
+  return clampPosition({ x: spot.x + to.x - from.x, y: spot.y + to.y - from.y }, base, workAreas);
 }
 
-module.exports = { clampPosition, sceneBounds, homeOf };
+module.exports = { clampPosition, sceneBounds, dragHome };

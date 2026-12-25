@@ -2,11 +2,12 @@
 // It must never disturb Claude: it prints nothing, always exits 0 and gives up quickly.
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 
 // Only these leave the hook. No prompts, commands, file paths or tool output. The last three are the
 // label of the session's bug: its title ('ai' as its source: Claude Code made it up, the user did
-// not), and the name (not the path) of the folder it works in.
+// not), and the name (not the path) of its project's folder.
 const FIELDS = ['hook_event_name', 'session_id', 'agent_id', 'agent_type', 'tool_name', 'notification_type',
   'session_title', 'session_title_source', 'session_folder'];
 const NAME_MAX = 60;
@@ -79,21 +80,47 @@ function titleFromTranscript(file) {
   }
 }
 
+// Claude Code tells a hook no project name, only folders. The project is the git repository the
+// folder is in (for a linked worktree, the repository it was made from), else the folder itself.
+function projectRoot(folder) {
+  for (let at = path.resolve(folder); at !== path.dirname(at); at = path.dirname(at)) {
+    try {
+      const git = path.join(at, '.git');
+      if (fs.statSync(git).isDirectory()) return at;
+      const link = /^gitdir: (.+?)\s*$/m.exec(fs.readFileSync(git, 'utf8'))?.[1];
+      const main = link && /^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+[\\/]?$/.exec(path.resolve(at, link));
+      return main ? main[1] : at;
+    } catch {
+      // no .git here: look further up
+    }
+  }
+  return folder;
+}
+
 // What is sent to the pet for one hook input.
-function describe(input) {
+function describe(input, env = process.env) {
   const ending = input?.hook_event_name === 'SessionEnd';
   const given = cleanName(input?.session_title); // the input only ever has the user's own
   const { title, source } = (ending ? undefined : given ? { title: given } : titleFromTranscript(input?.transcript_path)) ?? {};
+  // CLAUDE_PROJECT_DIR is where the session started; cwd moves when a command changes folder.
+  const folder = env.CLAUDE_PROJECT_DIR || input?.cwd;
   return pick({
     ...input,
     session_title: title,
     session_title_source: source,
-    session_folder: typeof input?.cwd === 'string' ? cleanName(path.basename(input.cwd)) : undefined,
+    session_folder: !ending && typeof folder === 'string' && folder ? cleanName(path.basename(projectRoot(folder))) : undefined,
   });
 }
 
-function serverFile() {
-  return process.env.PERSONAZHYK_SERVER_FILE || path.join(process.env.APPDATA, 'personazhyk', 'server.json');
+// Where the pet keeps server.json: Electron's userData folder, which is named after the "name" in
+// package.json.
+function serverFile(env = process.env, platform = process.platform, home = os.homedir()) {
+  if (env.PERSONAZHYK_SERVER_FILE) return env.PERSONAZHYK_SERVER_FILE;
+  if (platform === 'win32') return path.win32.join(env.APPDATA, 'personazhyk', 'server.json');
+  const config = platform === 'darwin'
+    ? path.posix.join(home, 'Library', 'Application Support')
+    : env.XDG_CONFIG_HOME || path.posix.join(home, '.config');
+  return path.posix.join(config, 'personazhyk', 'server.json');
 }
 
 // Resolves true if the pet accepted the event. Never rejects.

@@ -38,7 +38,7 @@
     letter: desk, energy: desk, umbrella: desk, guitar: small,
     catch: { x: -4, y: -3, w: 26, h: 17 },
     run: small, jump: small, wave: small, yawn: small, stretch: small, look: small, sneeze: small,
-    dance: small, peek: small,
+    dance: small, peek: small, wallpeek: small,
     celebrate: desk,
     // Sitting on a window edge: the legs hang "below" rows under the ground line.
     perch: { x: 0, y: -3, w: 18, h: 20, below: 3 },
@@ -48,6 +48,10 @@
     cooking: { x: -8, y: -10, w: 34, h: 24 },
     lunch: { x: -3, y: -3, w: 24, h: 17 }, dinner: { x: -3, y: -3, w: 24, h: 17 },
     puzzle: { x: -3, y: -3, w: 24, h: 17 },
+    feast: { x: -26, y: -10, w: 70, h: 24 }, birthday: { x: -26, y: -10, w: 70, h: 24 },
+    feastwork: { x: -26, y: -10, w: 70, h: 24 }, birthdaywork: { x: -26, y: -10, w: 70, h: 24 },
+    tree: { x: -15, y: -10, w: 48, h: 24 }, photo: { x: -17, y: -10, w: 52, h: 24 },
+    fireworks: { x: -15, y: -20, w: 48, h: 34 }, gift: { x: -8, y: -10, w: 34, h: 24 },
     flower: { x: -8, y: -10, w: 34, h: 24 }, fish: { x: -8, y: -10, w: 34, h: 24 },
     dishes: desk, paint: { x: -8, y: -10, w: 34, h: 24 }, telescope: { x: -8, y: -10, w: 34, h: 24 },
     plane: { x: -15, y: -10, w: 48, h: 24 },
@@ -61,8 +65,10 @@
 
   const move = (rects, dx, dy) => rects.map(([x, y, w, h, c]) => [x + dx, y + dy, w, h, c]);
 
-  // Set by petRects for the current frame: festive dress and the step of its blinking lights.
+  // Set by petRects for the current frame: festive dress, the scarf from a present and the step of
+  // the blinking lights.
   let festive = false;
+  let scarfOn = false;
   let beat = 0;
 
   // In-between poses. t is the time in ticks, with fractions: at whole ticks these give the poses
@@ -91,8 +97,15 @@
     ...[2.5, 5.5, 8.5, 11.5, 14.5].map((x, i) => [x, 7.3, 1, 1.2, LIGHTS[(i + beat) % LIGHTS.length]]),
   ];
 
+  // The scarf that was in the present, with one end hanging.
+  const scarf = () => [
+    [2, 8.6, 14, 1.6, '#E24B4A'], [12.5, 10.2, 2.2, 1.2, '#E24B4A'], [12.5, 11.4, 0.8, 0.6, '#E24B4A'], [13.9, 11.4, 0.8, 0.6, '#E24B4A'],
+    ...[4, 7.5, 11].map((x) => [x, 8.6, 1.2, 1.6, '#FAC775']), [12.5, 10.6, 2.2, 0.7, '#FAC775'],
+  ];
+
   // The head and body, without legs. face: 'front', 'side' (half turned) or 'back'.
-  function body({ face = 'front', blink = false, claws = [0, 0], look = 0 } = {}) {
+  // plain: no festive dress and no scarf, whatever the frame says.
+  function body({ face = 'front', blink = false, claws = [0, 0], look = 0, plain = false, wear = scarfOn && !plain } = {}) {
     const eye = (x) => (blink ? [x, 5 + look, 2, 0.4, EYE] : [x, 4 + look, 1.5, 2.5 - look, EYE]);
     const marks = {
       front: [[8.5, 1, 1, 2, DARK], eye(5), eye(11)],
@@ -104,7 +117,8 @@
       [2, 1, 14, 10, BODY],
       [0, 6 + claws[0], 2, 2, DARK], [16, 6 + claws[1], 2, 2, DARK],
       ...marks[face],
-      ...(festive ? holiday() : []),
+      ...(festive && !plain ? holiday() : []),
+      ...(wear ? scarf() : []),
     ];
   }
 
@@ -115,20 +129,22 @@
 
   const can = (x, y) => [[x, y, 2.5, 3.5, '#1D9E75'], [x, y, 2.5, 0.6, '#B4B2A9'], [x + 0.5, y + 1.5, 1.5, 0.8, '#EF9F27']];
 
-  // The manager: a grey bug in a dark blue jacket and a red tie.
+  // The manager: a bug of its project's colour in a dark blue jacket and a red tie. grey: the grey
+  // one, kept for a director to come; nothing shows it now.
   const SUIT = { [BODY]: '#A3A19B', [DARK]: '#62605B', [EYE]: '#1E1D1B' };
   const JACKET = '#23315E';
   const TIE = '#D62B2B';
 
   // moving: walking (drawn facing right, mirrored by flip). paper: holds a task sheet; given: 0..1 of
   // handing it over. scold: waves a claw over a bubble of symbols.
-  function manager({ tick = 0, t = tick, moving, paper, given = 0, scold, blink }) {
+  function manager({ tick = 0, t = tick, moving, paper, given = 0, scold, blink, grey }) {
+    const suit = (c) => (grey ? SUIT[c] ?? c : c);
     const step = moving ? swing(t) : 0;
     const shake = scold ? swing(t) : 0;
     const claws = [moving ? step : 0, paper ? -1 : scold ? -4 - shake : 0];
     const front = moving ? 11 : 9; // where the chest is: further right when half turned
     const bug = (moving ? profile({ blink, claws }) : body({ blink, claws }))
-      .map(([x, y, w, h, c]) => [x, y, w, h, SUIT[c] ?? c]);
+      .map(([x, y, w, h, c]) => [x, y, w, h, suit(c)]);
     const coat = [
       [2, 7, 14, 4, JACKET], [front - 2.5, 7, 5, 1, '#FFFFFF'], [front - 1.5, 8, 3, 1, '#FFFFFF'], [front - 0.5, 9, 1, 0.5, '#FFFFFF'],
       [front - 0.5, 7, 1, 0.8, TIE], [front - 0.8, 7.8, 1.6, 2.4, TIE], [front - 0.4, 10.2, 0.8, 0.6, TIE],
@@ -143,7 +159,7 @@
       [17.6, -8, 0.6, 3, ASK], [16.4, -6.8, 3, 0.6, ASK], [17, -7.4, 1.8, 1.8, ASK],
     ];
     return [
-      ...legs(0).map(([x, y, w, h], i) => [x, y, w, h - (moving ? (i % 2 ? step : 1 - step) : 0), SUIT[DARK]]),
+      ...legs(0).map(([x, y, w, h], i) => [x, y, w, h - (moving ? (i % 2 ? step : 1 - step) : 0), suit(DARK)]),
       ...move([...bug, ...coat], 0, -0.5 * step),
       ...(paper ? sheet(15.5 + ease(given) * 5, 3.5 - Math.sin(given * Math.PI) * 3 + given * 1.5) : []),
       ...(scold ? move(bubble, 0, 0.5 - 0.5 * shake) : []),
@@ -152,7 +168,8 @@
 
   // Third-person view: the laptop and desk are farthest, then the bug, then its chair.
   // turn: 0 = back to the user (working), 1 = half turned, 2 = facing the user (asking).
-  function atDesk({ scene, tick = 0, t = tick, blink = false, turn = 0, peek = 0 }) {
+  // empty: the pet is not there yet.
+  function atDesk({ scene, tick = 0, t = tick, blink = false, turn = 0, peek = 0, empty = false }) {
     const asking = scene === 'ask';
     const facing = asking ? turn : 0;
     const scroll = facing ? 0 : Math.floor(tick / 2);
@@ -171,7 +188,7 @@
     const claws = facing || glance ? [0, 0] : [swing(t), lerp(1 - swing(t), -4, sip)];
     const turned = glance ? (peek < 0 ? body({ face: 'side', claws }) : profile({ claws }))
       : body({ face: ['back', 'side', 'front'][facing], blink: facing === 2 && blink, claws });
-    const bug = move(turned, shake, 0);
+    const bug = empty ? [] : move(turned, shake, 0);
     return [
       [-2, -10, 22, 13, '#888780'], [-1, -9, 20, 11, '#2C2C2A'], ...lines,
       [1, 3, 16, 2, '#B4B2A9'],
@@ -276,6 +293,7 @@
 
   const open = (x, y) => [[x, y, 3, 2, EYE], [x + 0.5, y + 1.5, 2, 0.5, '#E24B4A']]; // an open mouth
 
+  const WALL = 5; // cells: how wide the brick wall is
   // Small things the pet does on its own.
   const MOVES = {
     // Drawn facing right.
@@ -343,6 +361,19 @@
       return move(body({ blink }), out - 16, 0)
         .filter(([x, , w]) => x + w > 0)
         .map(([x, y, w, h, c]) => [Math.max(0, x), y, w + Math.min(0, x), h, c]);
+    },
+    // Peeking from behind a brick wall: for the middle of the screen, where there is no edge to hide behind.
+    wallpeek({ tick = 0, t = tick, blink }) {
+      const out = keys([2, 6, 11, 11, 11, 9, 5, 2], t, 2); // how much of the bug shows past the wall
+      const bug = [...legs(0), ...body({ blink })];
+      const bricks = Array.from({ length: 8 }, (_, row) => (row % 2 ? [[0, 1.5], [1.9, 3.1]] : [[0, 3.1], [3.5, 1.5]])
+        .map(([x, w]) => [x, -2.7 + row * 2.1, w, 1.7, '#B9542B'])).flat();
+      return [
+        ...move(bug, WALL + out - 18, 0)
+          .filter(([x, , w]) => x + w > WALL)
+          .map(([x, y, w, h, c]) => [Math.max(WALL, x), y, w - Math.max(0, WALL - x), h, c]),
+        [0, -3, WALL, 17, '#D3D1C7'], ...bricks,
+      ];
     },
     butterfly({ tick = 0, t = tick, blink }) {
       const step = swing(t);
@@ -747,9 +778,207 @@
     },
   };
 
+  const DESK_AT = 23; // cells: how far right of the middle the laptop is, to leave the feast room
+  // Scenes where the pet is not in the middle: cells to the right of it.
+  const PET_RIGHT = { feastwork: DESK_AT, birthdaywork: DESK_AT };
+
+  // The holidays. The family: bugs of other colours, smaller than the pet, each with its own details
+  // in the body's own cells.
+  const RELATIVES = {
+    dad: { color: 'orange', size: 0.8, extra: [ // glasses and a moustache
+      [4.2, 3.4, 3.2, 0.5, COAL], [10.6, 3.4, 3.2, 0.5, COAL], [7.4, 4.4, 3.2, 0.5, COAL], [4.2, 3.9, 0.5, 3, COAL], [13.3, 3.9, 0.5, 3, COAL],
+      [6, 7.4, 6, 1.2, '#5A3210'], [5, 8, 1.5, 1, '#5A3210'], [11.5, 8, 1.5, 1, '#5A3210'],
+    ] },
+    mum: { color: 'red', size: 0.8, extra: [ // a bow and eyelashes
+      [10.5, -1, 2.5, 2.5, GOLD], [14, -1, 2.5, 2.5, GOLD], [12.8, -0.3, 1.4, 1.4, '#FAC775'],
+      [4, 3, 1, 1, COAL], [13, 3, 1, 1, COAL], [7.5, 7.5, 3, 0.8, '#8C2F55'],
+    ] },
+    brother: { color: 'green', size: 0.6, extra: [ // a cap
+      [4, -1, 10, 2.5, '#4C8FE0'], [12, 0.5, 6, 1.2, '#2F5FA8'], [8.5, -2, 1.5, 1, WHITE],
+    ] },
+    sister: { color: 'yellow', size: 0.6, extra: [ // ribbons on the antennae
+      [1.5, -3.5, 4, 2.5, '#F08CBB'], [12.5, -3.5, 4, 2.5, '#F08CBB'], [2.8, -3, 1.4, 1.5, '#B14C7E'], [13.8, -3, 1.4, 1.5, '#B14C7E'],
+    ] },
+  };
+  const round = (v) => Math.round(v * 100) / 100;
+  // One of the family, its left side at x and its feet on the ground. raised: cells above it (a
+  // child on a high chair).
+  function relative(name, x, { raised = 0, size, ground = 14, blink, claws, dy = 0 } = {}) {
+    const who = RELATIVES[name];
+    const s = size ?? who.size;
+    const swap = swaps(who.color);
+    return [...legs(dy), ...move([...body({ blink, claws, plain: true }), ...who.extra], 0, dy)]
+      .map(([i, j, w, h, c]) => [round(x + i * s), round(ground - raised - (14 - j - h) * s - h * s), round(w * s), round(h * s), swap[c] ?? c]);
+  }
+
+  // Everybody bobs in its own time and now and then raises its claws.
+  function cheerful(name, x, i, { tick, t, blink }, options = {}) {
+    const up = gate(t + i * 5, 20, 2, 7);
+    return relative(name, x, {
+      blink: blink !== ((tick + i * 7) % 23 === 0), dy: -0.6 * swing((t + i) / 2),
+      claws: [i % 2 ? 0 : -4 * up, i % 2 ? -4 * up : 0], ...options,
+    });
+  }
+
+  const feastTable = (x, w) => [
+    [x, 9, w, 2, WHITE], [x, 10.5, w, 0.7, RED],
+    ...Array.from({ length: Math.floor(w / 4) }, (_, i) => [x + 1 + i * 4, 11.2, 2, 0.8, RED]),
+    [x + 2, 11.2, 1.5, 2.8, WOOD_DARK], [x + w - 3.5, 11.2, 1.5, 2.8, WOOD_DARK],
+  ];
+  const cup = (x) => [[x, 7, 2, 2, '#4C8FE0'], [x, 7, 2, 0.5, WATER]];
+  const dish = (x, color) => [[x, 8.2, 4, 0.8, PALE], [x + 0.5, 7.2, 3, 1, color]];
+  // With candles between the pet's eyes and below them.
+  const cake = (x, t) => [
+    [x, 7.2, 6, 1.8, '#F08CBB'], [x, 7.2, 6, 0.6, WHITE], [x + 1, 7.8, 0.6, 0.8, WHITE], [x + 4, 7.8, 0.6, 0.8, WHITE],
+    ...[0.6, 2.7, 4.8].flatMap((dx, i) => [[x + dx, 5.8, 0.6, 1.4, '#4C8FE0'], [x + dx - 0.1, 4.7 + 0.3 * swing(t + i), 0.8, 1.1, GOLD]]),
+  ];
+  const turkey = (x) => [[x, 7.4, 6, 1.6, '#C98B4B'], [x + 1, 6.8, 4, 1, '#C98B4B'], [x + 5.5, 7, 1.5, 1, WHITE], [x - 0.5, 8.6, 7, 0.6, PALE]];
+
+  // The pet at the table, between its parents, with a brother and a sister at the ends.
+  function feast(frame, withCake) {
+    const { tick = 0, t = tick, dy = 0, blink } = frame;
+    const who = { tick, t, blink };
+    const bite = tick % 14 > 10;
+    return [
+      ...cheerful('brother', -25, 1, who, { raised: 2 }), ...cheerful('dad', -14, 2, who),
+      ...legs(dy), ...move(body({ blink: blink || bite, claws: [-4 * gate(t, 20, 9, 14), 0] }), 0, dy),
+      ...cheerful('mum', 17.6, 3, who), ...cheerful('sister', 32.4, 4, who, { raised: 2 }),
+      ...feastTable(-25, 68),
+      ...(withCake ? cake(6, t) : turkey(6)),
+      ...cup(-12), ...cup(16), ...cup(30), ...dish(-23, GOLD), ...dish(-6, GREEN), ...dish(21, RED), ...dish(36, '#E5A653'),
+      ...(withCake ? [] : steam(8, 5.5, t)),
+    ];
+  }
+
+  const WALK_AWAY = 7; // ticks from the table to the laptop
+
+  // Claude works during the feast: the pet goes to its laptop with a sad walk and now and then
+  // looks back at the family, who go on celebrating.
+  function feastWork(frame, withCake) {
+    const { tick = 0, t = tick, blink } = frame;
+    const who = { tick, t, blink };
+    const walking = !frame.seated && t < WALK_AWAY; // seated: back from a question
+    const sad = !walking && tick % 20 >= 13 && tick % 20 < 18; // the same ticks as the glance at a video
+    const desk = atDesk({ scene: 'work', tick, t, blink, peek: -1, empty: walking });
+    const step = swing(t);
+    const walker = [
+      ...[3, 6, 11, 14].map((x, i) => [x, 11.6, 1, 2.4 - (i % 2 ? step : 1 - step), DARK]),
+      ...move(profile({ blink, look: 1, claws: [2, 2] }), 0, 0.6),
+    ];
+    return [
+      ...cheerful('dad', -21, 2, who), ...cheerful('mum', -6, 3, who),
+      ...cheerful('brother', -26, 1, who, { raised: 2 }), ...cheerful('sister', 7, 4, who, { raised: 2 }),
+      ...feastTable(-26, 44),
+      ...(withCake ? cake(-7, t) : turkey(-7)), ...cup(-17), ...cup(5), ...dish(-24, GOLD), ...dish(11, RED),
+      ...move(desk, DESK_AT, 0),
+      ...(walking ? move(walker, ease(t / WALK_AWAY) * DESK_AT, 0) : []),
+      // a downturned mouth and a tear while it looks back
+      ...(sad ? move([[4, 7.3, 2.5, 0.6, EYE], [3.4, 7.8, 0.6, 0.6, EYE], [6.5, 7.8, 0.6, 0.6, EYE],
+        [2.2, 6.5 + (t % 2), 0.8, 1.2, WATER]], DESK_AT, 0) : []),
+    ];
+  }
+
+  const NEEDLES = ['#1F7A4D', '#2A8F5B'];
+  // A decorated Christmas tree, its trunk at x + 7: star, three tiers, lights that change colour.
+  function fir(x, tick, small) {
+    const rows = small ? [[5, 4], [3, 8], [1, 12]] : [[5.5, 3], [4, 6], [2.5, 9], [4, 6], [2, 10], [0, 14], [2.5, 9], [0.5, 13], [-1, 16]];
+    const high = small ? 3 : 2;
+    const top = 12 - rows.length * high;
+    return [
+      [x + 6, 12, 2, 2, WOOD_DARK],
+      ...rows.map(([dx, w], i) => [x + dx, top + i * high, w, high, NEEDLES[i % 2]]),
+      [x + 6, top - 1.5, 2, 2, GOLD], [x + 5, top - 1, 4, 1, '#FAC775'],
+      ...rows.flatMap(([dx, w], i) => [0.2, 0.7].filter((_, side) => (i + side) % 2 === 0).map((at) => (
+        [x + dx + w * at, top + i * high + 0.5, 1.2, 1.2, LIGHTS[(i + Math.floor(tick / 3)) % LIGHTS.length]]))),
+    ];
+  }
+  const present = (x, y, w, color, ribbon) => [[x, y, w, 14 - y, color], [x + w / 2 - 0.5, y, 1, 14 - y, ribbon], [x, y - 0.8, w, 0.8, ribbon]];
+
+  const SPARKS = [[-1, 0], [-0.7, -0.7], [0, -1], [0.7, -0.7], [1, 0], [0.7, 0.7], [0, 1], [-0.7, 0.7]];
+  const BURSTS = [[-6, -9, '#E24B4A'], [10, -13, GOLD], [24, -9, '#5DCAA5']];
+  // A rocket goes up, bursts into a ring that grows and falls a little.
+  const fireworksAt = (t) => BURSTS.flatMap(([x, y, color], n) => {
+    const p = (t + n * 5) % 15;
+    if (p < 4) return [[x, lerp(2, y, p / 4), 0.7, 2, '#FAC775']];
+    const r = 1 + 5 * ease(clamp((p - 4) / 6));
+    const fall = clamp((p - 9) / 6) * 2;
+    const size = p > 11 ? 0.6 : 1.1;
+    return SPARKS.flatMap(([i, j], k) => [
+      [x + i * r, y + j * r + fall, size, size, color],
+      ...(k % 2 ? [[x + i * r * 0.5, y + j * r * 0.5 + fall, 0.7, 0.7, WHITE]] : []),
+    ]);
+  });
+
+  // A small framed picture of the whole family on a stand.
+  const familyPhoto = (color) => [
+    [21, 9, 1.2, 5, WOOD_DARK], [29.8, 9, 1.2, 5, WOOD_DARK],
+    [17.5, -5, 17, 15, WOOD], [18.5, -4, 15, 13, '#F1EFE8'], [18.5, 5.5, 15, 3.5, '#9FE1CB'],
+    ...relative('dad', 19, { size: 0.36, ground: 5.5 }), ...relative('mum', 26.5, { size: 0.36, ground: 5.5 }),
+    ...relative('brother', 18.8, { size: 0.28, ground: 8.5 }), ...relative('sister', 28.2, { size: 0.28, ground: 8.5 }),
+    ...[...legs(0), ...body({ plain: true })].map(([x, y, w, h, c]) => [23.3 + x * 0.3, 8.5 - (14 - y) * 0.3, w * 0.3, h * 0.3, color[c] ?? c]),
+  ];
+  const heart = (x, y) => [[x, y, 1.4, 1.4, RED], [x + 2, y, 1.4, 1.4, RED], [x, y + 1, 3.4, 1, RED], [x + 0.7, y + 2, 2, 0.8, RED], [x + 1.3, y + 2.8, 0.8, 0.6, RED]];
+  const sparkle = (x, y) => [[x, y + 0.7, 2, 0.6, GOLD], [x + 0.7, y, 0.6, 2, GOLD]];
+
+  const UNWRAP = { lid: 9, out: 13, on: 18 }; // ticks: the lid flies, the scarf rises, the pet wears it
+
+  const HOLIDAY = {
+    feast: (frame) => feast(frame, false),
+    birthday: (frame) => feast(frame, true),
+    feastwork: (frame) => feastWork(frame, false),
+    birthdaywork: (frame) => feastWork(frame, true),
+    // Admiring the tree, a bauble in its claw.
+    tree({ tick = 0, t = tick, dy = 0, blink }) {
+      const hang = gate(t, 24, 10, 18);
+      return [
+        ...fir(18, tick),
+        ...present(-12, 9, 6, RED, GOLD), ...present(-5, 10.5, 5, '#4C8FE0', WHITE), ...present(29, 11, 4, GOLD, RED),
+        ...legs(dy), ...move(profile({ blink, claws: [0, -3 * hang] }), 0, dy),
+        [16.5, 7.5 - 3 * hang + dy, 2, 2, LIGHTS[Math.floor(t / 24) % LIGHTS.length]], [17.2, 6.8 - 3 * hang + dy, 0.6, 0.8, PALE],
+      ];
+    },
+    fireworks({ tick = 0, t = tick, blink, solid }) {
+      const hop = -gate(t, 15, 4, 7);
+      return [
+        ...fir(19, tick, true), ...legs(hop),
+        ...move(body({ blink, look: -0.5, claws: [-5 * swing(t / 2), -5 * (1 - swing(t / 2))] }), 0, hop),
+        ...(solid ? [] : fireworksAt(t)),
+      ];
+    },
+    photo({ tick = 0, t = tick, dy = 0, blink, color, solid }) {
+      const rise = (t % 12) / 2;
+      return [
+        ...familyPhoto(swaps(color)),
+        ...legs(dy), ...move(profile({ blink: blink || tick % 24 > 18, claws: [0, -1] }), -3, dy),
+        ...(tick % 24 > 8 && !solid ? heart(12, -3 - rise) : []),
+      ];
+    },
+    // The present: it shakes the box, the lid flies off, a scarf comes out and goes on.
+    gift({ tick = 0, t = tick, dy = 0, blink, solid }) {
+      const worn = tick >= UNWRAP.on;
+      const opened = tick >= UNWRAP.lid;
+      const shake = opened ? 0 : swing(t * 2) * 0.8 - 0.4;
+      const fly = clamp((t - UNWRAP.lid) / 4);
+      const rise = clamp((t - UNWRAP.out) / 5);
+      const x = worn ? 18 : 5; // the box goes aside
+      const hop = worn ? -gate(t, 8, 1, 4) : dy;
+      return [
+        ...legs(hop),
+        ...move(body({ blink: blink || (worn && tick % 16 > 11), claws: worn ? [-4, -4] : [2, 2], wear: worn }), 0, hop),
+        ...move([[x, 9, 8, 5, RED], [x + 3.3, 9, 1.4, 5, GOLD],
+          ...(opened ? [[x + 0.5, 9, 7, 0.8, '#A3213A']] : [[x - 0.5, 8, 9, 1.5, RED], [x + 3.3, 8, 1.4, 1.5, GOLD],
+            [x + 1.5, 6.5, 2, 1.5, GOLD], [x + 4.5, 6.5, 2, 1.5, GOLD]])], shake, 0),
+        ...(opened && !worn ? [[lerp(4.5, 12, fly), lerp(8, -4, Math.sin(fly * Math.PI / 1.5)) + fly * 3, 9, 1.5, RED]] : []),
+        ...(tick >= UNWRAP.out && !worn ? move(scarf(), 0, lerp(0, -9, ease(rise))) : []),
+        ...(opened && !solid ? [[-2, -3], [18, -5], [8, -8]].filter((_, i) => (tick + i) % 3).flatMap(([i, j]) => sparkle(i, j)) : []),
+      ];
+    },
+  };
+
   // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body; flip mirrors the picture.
   function petRects(frame = {}) {
     festive = Boolean(frame.festive);
+    scarfOn = Boolean(frame.scarf);
     // tick may have a fraction: what switches goes by whole ticks, what moves goes by t.
     const t = frame.t ?? frame.tick ?? 0;
     const whole = { ...frame, t, tick: Math.floor(t) };
@@ -764,7 +993,7 @@
     const { scene = 'stand', dy = 0, blink = false, step } = frame;
     if (scene === 'work' || scene === 'ask' || scene === 'energy') return atDesk(frame);
     if (scene === 'manager') return manager(frame);
-    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene] ?? ACTIVITY[scene];
+    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene] ?? ACTIVITY[scene] ?? HOLIDAY[scene];
     if (special) return special(frame);
     const feet = legs(dy);
     if (step !== undefined) feet.forEach((leg, i) => { if (i % 2 === step) leg[3] -= 1; }); // walking
@@ -774,11 +1003,11 @@
   // Is the point (in cells) on a painted part of the pet?
   // Decorations never catch the mouse, and neither do the paws reaching for it.
   function hitTest(px, py, frame = {}) {
-    const solid = frame.scene === 'catch' ? { scene: 'stand' } : { ...frame, festive: false, solid: true };
+    const solid = frame.scene === 'catch' ? { scene: 'stand' } : { ...frame, festive: false, scarf: false, solid: true };
     return petRects(solid).some(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
   }
 
-  const api = { CELL, GRID, GRIDS, PALETTES, recolor, cellScale, petRects, hitTest };
+  const api = { CELL, GRID, GRIDS, PET_RIGHT, PALETTES, recolor, cellScale, petRects, hitTest, question };
   if (typeof module !== 'undefined') module.exports = api;
   else window.Pet = api;
 })();

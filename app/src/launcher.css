@@ -33,12 +33,27 @@ button.primary, button.primary:hover:enabled { background: var(--accent); border
 input[type="text"], input[type="time"] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); user-select: text; }
 label { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
 input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
-#colors button[aria-pressed="true"], #browser button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#colors button[aria-pressed="true"], #browser button[aria-pressed="true"], .tile[aria-pressed="true"], .symbols button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 6px; font-size: 12px; }
+.tile canvas { max-width: 100%; }
 .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; }
 .dot.purple { background: #7F77DD; }
 .dot.teal { background: #2FA89A; }
 .dot.blue { background: #4C8FE0; }
 .dot.pink { background: #F08CBB; }
+.dot.orange { background: #EC8B3C; }
+.dot.green { background: #6FAE45; }
+.dot.yellow { background: #E0BB38; }
+.dot.red { background: #DE625B; }
+.dot.auto { border: 1px dashed var(--dim); }
+.project { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.symbols { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; padding-left: 20px; }
+.symbols button { padding: 4px; line-height: 0; }
+.project .dot { flex: none; margin: 0; }
+.project b { width: 130px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.project input { width: 220px; min-width: 0; }
+select { font: inherit; color: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .hours { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; padding-left: 128px; }
 .hours > b { width: 120px; margin-left: -128px; font-weight: 400; }
 .range { display: flex; align-items: center; gap: 4px; }
@@ -47,3 +62,9 @@ ul { margin: 0; padding-left: 18px; user-select: text; overflow-wrap: anywhere; 
 li.flagged { font-weight: 600; }
 #message { min-height: 20px; margin: 16px 0 0; overflow-wrap: anywhere; user-select: text; }
 #message.error { color: #D9480F; }
+/* "Про систему" must fit on one screenshot. */
+#about { font-size: 12px; line-height: 1.35; user-select: text; overflow-wrap: anywhere; }
+#about h1 { margin-bottom: 8px; }
+#about td { padding: 2px 10px 2px 0; vertical-align: top; }
+#about td:first-child { color: var(--dim); white-space: nowrap; overflow-wrap: normal; }
+#about pre { margin: 0; white-space: pre-wrap; font-size: 11px; }

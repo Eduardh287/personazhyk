@@ -17,6 +17,7 @@ const MESSAGES = {
   diverged: 'Історія розійшлася: є і ваші коміти, і нові в origin. Оновіть вручну.',
   stale: 'Репозиторій змінився після перевірки. Натисніть «Перевірити оновлення» ще раз.',
   'no-node': 'Не знайдено Node.js (node.exe), тому пакети встановити не можна.',
+  archive: 'Ця копія встановлена з архіву, а не через git. Щоб оновити, розпакуйте новий архів замість старої теки.',
 };
 
 class Refusal extends Error {
@@ -78,6 +79,8 @@ function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run 
 
   // Everything that must hold both when looking and when applying.
   async function preconditions() {
+    // tools/pack-linux.js writes build-info.json; a clone has none.
+    if (fs.existsSync(path.join(appDir, 'build-info.json')) && !fs.existsSync(path.join(root, '.git'))) throw new Refusal('archive');
     if (!git) throw new Refusal('no-git');
     const top = await quiet('rev-parse', '--show-toplevel');
     const real = (p) => fs.realpathSync.native(p).toLowerCase();

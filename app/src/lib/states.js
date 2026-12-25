@@ -4,6 +4,8 @@ const ASK_NOTIFICATIONS = new Set(['permission_prompt', 'elicitation_dialog', 'e
 // Forget what we have not heard about for this long (a crashed session never says goodbye).
 const WORK_TTL = 30 * 60 * 1000;
 const ASK_TTL = 60 * 60 * 1000;
+// An open session that says nothing for this long is taken as closed.
+const OPEN_TTL = 12 * 60 * 60 * 1000;
 
 function createTracker() {
   // session_id -> { notice: time of a "needs you" notification or null, actors: Map,
@@ -13,14 +15,17 @@ function createTracker() {
   // started is the time of SubagentStart; only those subagents get a helper.
   // paused: interrupted, so not counted until its next event.
   const sessions = new Map();
+  const heard = new Map(); // session_id -> time of its last event, until it ends; idle ones too
 
   function apply(event, now) {
     const { hook_event_name: name, session_id: id, agent_id: agent } = event;
     if (!name || !id) return;
     if (name === 'SessionEnd') {
       sessions.delete(id);
+      heard.delete(id);
       return;
     }
+    heard.set(id, now);
     const session = sessions.get(id) ?? { notice: null, actors: new Map(), since: now };
     sessions.set(id, session);
     // An event without a title (an older hook) keeps the one already known.
@@ -102,7 +107,13 @@ function createTracker() {
       .map(([id]) => id);
   }
 
-  return { apply, state, active, helpers };
+  // Ids of the sessions that are still open, busy or not.
+  function alive(now) {
+    for (const [id, at] of heard) if (now - at > OPEN_TTL) heard.delete(id);
+    return new Set(heard.keys());
+  }
+
+  return { apply, state, active, helpers, alive };
 }
 
-module.exports = { createTracker, WORK_TTL, ASK_TTL };
+module.exports = { createTracker, WORK_TTL, ASK_TTL, OPEN_TTL };

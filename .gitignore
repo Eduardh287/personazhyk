@@ -3,3 +3,4 @@ answer.on
 __pycache__/
 .claude/
 probe/settings.example.json
+dist/

@@ -1,23 +1,28 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, screen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { CELL, GRIDS } = require('./pet');
-const { clampPosition, sceneBounds, homeOf } = require('./lib/position');
+const { CELL, GRIDS, PET_RIGHT } = require('./pet');
+const { clampPosition, sceneBounds, dragHome } = require('./lib/position');
 const { createBrain, isNear } = require('./lib/brain');
 const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { createRoster } = require('./lib/roster');
+const { editProject } = require('./lib/projects');
 const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
+const { AT_WORK, WIDE_SCENES, roomScene, cleanBirthday, wearsScarf } = require('./lib/holidays');
 const { createHelpers } = require('./helpers-window');
 const { BROWSER_MEDIA, COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
 const { watchClient } = require('./lib/faceit');
 const { APP_ID, writeAutostart } = require('./lib/autostart');
 const { createLauncher } = require('./launcher');
 const { shouldShow } = require('./lib/visibility');
-const { startWatch } = require('./watch');
+const { PREVIEW_MS, isAnimation, keepPreview } = require('./previews');
+const { backend, toDip, x11Relaunch } = require('./lib/platform');
+const { startWatcher: startSystemWatcher } = require('./lib/platform/watcher');
+const { collect } = require('./lib/platform/diagnostics');
 const { trayIcon } = require('./tray-icon');
 
 const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
@@ -25,11 +30,14 @@ const BASE = sizeOf('stand'); // the saved position is the top-left corner of th
 const APP_DIR = path.join(__dirname, '..');
 const LABEL_ROW = 16; // px above the pet for its name
 // The widest a session's name may be over the pet: the next desk's label starts just beyond half of it.
-const TAG_MAX = 70;
+const TAG_MAX = 72;
 const tracker = createTracker();
 const brain = createBrain();
 const roster = createRoster();
 const detector = createWatcher();
+// Through XWayland the pointer is unknown while it is over other windows, so the pet's window could
+// never learn that the pointer came back to it: it stays clickable there.
+const clickThrough = !['xwayland', 'wayland'].includes(backend());
 
 let win;
 let tray;
@@ -39,12 +47,17 @@ let scheduleFile;
 let gamesFile;
 let watcher = null;
 let dragTimer = null;
+let dragFrom = null; // the cursor and the pet's spot when the drag began
 let nextTimer = null;
 let scene = 'stand';
 let flip = false;
 let peek = 0; // which way the video is while it works
-let sessionTag = null; // the session's name over the pet while several sessions are busy
+let sessionTag = null; // what tells the pet's session apart (title or «гілка N»); null: the pet's own name
+let petColor = null; // the colour of the project of the pet's session, while there is one
 let festive = isFestive(new Date());
+let scarf = false; // worn after the present is opened
+let seated = false; // in a feast, already at its laptop
+let room = 'work'; // the scene whose width the other desks leave free
 let spotNow = null; // where the brain last put the pet's home box
 let cursorNear = false;
 let helpers;
@@ -56,7 +69,9 @@ let cursorTimer = null;
 let faceitWatch = null;
 let launcher;
 let claudeWas = 'idle';
-let placed = { top: 0, side: 0, left: 0 }; // room around the pet in its window, taken by the name
+let preview = null; // { scene, until }: the animation the user asked to see
+let petClaude = 'idle'; // the state of the pet's own session
+let placed = { top: 0, side: 0, left: 0, roof: 0 }; // room around the pet in its window, taken by the name
 
 function logError(message) {
   console.error(message);
@@ -75,13 +90,16 @@ function save() {
   }
 }
 
+// How far right of the middle of its window the pet itself is drawn.
+const offCentre = () => (PET_RIGHT[scene] ?? 0) * CELL;
+
 // The window is the pet's box, plus room for its name when it has one.
 const tag = () => sessionTag ?? settings.name;
 
 function padding() {
   if (!tag()) return { top: 0, side: 0 };
   const wide = Math.min([...tag()].length * 8 + 12, sessionTag ? TAG_MAX : Infinity);
-  return { top: LABEL_ROW, side: Math.max(0, Math.ceil((wide - sizeOf(scene).width) / 2)) };
+  return { top: LABEL_ROW, side: Math.max(0, Math.ceil(offCentre() + (wide - sizeOf(scene).width) / 2)) };
 }
 
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
@@ -90,13 +108,15 @@ function place(pos) {
   const { width, height } = sizeOf(scene);
   // At the edge of a screen the name moves inwards instead of being cut off: the pet stays put.
   let left = side;
+  let roof = 0; // how much of the window is above the screen: the name stays below that
+  const area = top > 0 && screen.getDisplayMatching({ x: Math.round(pos.x), y: Math.round(pos.y), width, height }).workArea;
+  if (area) roof = Math.round(Math.max(0, area.y - (pos.y - top)));
   if (side > 0) {
-    const area = screen.getDisplayMatching({ x: Math.round(pos.x), y: Math.round(pos.y), width, height }).workArea;
     const x = Math.max(area.x, Math.min(pos.x - side, area.x + area.width - width - 2 * side));
     left = Math.round(Math.max(0, Math.min(2 * side, pos.x - x)));
   }
-  const shifted = left !== placed.left;
-  placed = { top, side, left };
+  const shifted = left !== placed.left || roof !== placed.roof;
+  placed = { top, side, left, roof };
   const next = { x: pos.x - left, y: pos.y - top, width: width + 2 * side, height: height + top };
   // Moving a transparent window costs processor time: only when it really goes somewhere.
   const now = win.getBounds();
@@ -137,7 +157,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, peek, festive, color: settings.color, growth: settings.flower.stage, name: tag(), narrow: Boolean(sessionTag), side: placed.left });
+  win.webContents.send('scene', { scene, flip, peek, festive, scarf, seated, color: petColor ?? settings.color, growth: settings.flower.stage, name: tag(), narrow: Boolean(sessionTag), side: placed.left, roof: placed.roof });
 }
 
 const screenOf = (rect) => {
@@ -147,7 +167,7 @@ const screenOf = (rect) => {
 
 // The watcher speaks physical pixels and its own monitor order.
 function convert(raw) {
-  const dip = (r) => screen.screenToDipRect(null, { x: r.x, y: r.y, width: r.width, height: r.height });
+  const dip = (r) => toDip(screen, { x: r.x, y: r.y, width: r.width, height: r.height });
   const screens = workAreas().map(() => ({ full: false, cover: 0 }));
   for (const s of raw.screens) if (s.full) screens[screenOf(dip(s))] = { full: true, cover: s.cover };
   return {
@@ -180,11 +200,22 @@ function refresh() {
   const watching = detector.update(seen, now, files.games, settings.browserMedia);
   const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
   const blockedScreens = new Set(full.flatMap((value, i) => (value ? [i] : [])));
-  const crew = roster.update(tracker.active(now), tracker.helpers(now), settings.color);
+  const crew = roster.update(tracker.active(now), tracker.helpers(now), settings.color, settings.projects, tracker.alive(now));
+  if (crew.projects !== settings.projects) {
+    settings.projects = crew.projects;
+    save();
+    launcher?.changed();
+  }
+  const wasAsking = petClaude === 'ask';
+  petClaude = crew.state;
+  const wasPreview = preview;
+  preview = keepPreview(preview, now, crew.state);
+  const idle = activityAt(new Date(now), files.schedule, settings.birthday);
+  room = roomScene(idle, watching, preview?.scene, (name) => sizeOf(name).width);
   const frame = brain.tick({
     now,
     claude: crew.state, // the pet's own session; the others have bugs of their own
-    idle: activityAt(new Date(now), files.schedule),
+    idle,
     watching,
     full,
     ledges: findLedges(seen.windows, areas, BASE, blockedScreens),
@@ -195,11 +226,14 @@ function refresh() {
     calm: settings.calm,
     cursor: win.isVisible() ? screen.getCursorScreenPoint() : null,
     hideOnFullscreen: settings.hideOnFullscreen,
+    preview: preview?.scene,
   });
 
+  if (frame.hidden) preview = null;
   state.blocked = frame.hidden;
+  if (preview !== wasPreview || wasAsking !== (petClaude === 'ask')) launcher?.statusChanged();
   spotNow = frame.hidden ? null : { x: frame.x, y: frame.y };
-  if (frame.scene === 'flower' && !frame.hidden) {
+  if (frame.scene === 'flower' && !frame.hidden && !preview) { // only looking does not water it
     const grown = water(settings.flower, new Date(now));
     if (grown !== settings.flower) {
       settings.flower = grown;
@@ -208,12 +242,16 @@ function refresh() {
     }
   }
   const holidays = isFestive(new Date(now));
-  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || crew.label !== sessionTag) {
+  const dressed = wearsScarf(new Date(now), settings.birthday);
+  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor) {
     scene = frame.scene;
     flip = frame.flip;
     peek = frame.peek;
     festive = holidays;
+    scarf = dressed;
+    seated = frame.seated;
     sessionTag = crew.label;
+    petColor = crew.color;
     send();
   }
   if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
@@ -225,7 +263,7 @@ function refresh() {
   if (!frame.moving) helpers.update(crew);
   // Come back at once when a video or game has been seen for long enough.
   const due = detector.due(now) ?? Infinity;
-  const wait = Math.min(due, win.isVisible() ? frame.wait : 1000);
+  const wait = Math.min(due, win.isVisible() ? frame.wait : 1000, preview ? preview.until - now : Infinity);
   // While it moves, the time this step took comes off the wait, or it would miss the next clock tick.
   nextTimer = setTimeout(refresh, frame.moving ? Math.max(1, wait - (performance.now() - started)) : Math.max(16, wait));
 }
@@ -287,6 +325,7 @@ function applyPause() {
   }
   asleep = pause;
   if (pause) {
+    preview = null;
     clearTimeout(nextTimer);
     clearInterval(cursorTimer);
     watcher?.stop();
@@ -333,12 +372,19 @@ function change(key, value) {
     if (key === 'autostart') writeAutostart(app, process.execPath, APP_DIR, value);
     else settings[key] = value;
   } else if (key === 'color' && COLORS.includes(value)) settings.color = value;
+  else if (key === 'project') settings.projects = editProject(settings.projects, value);
   else if (key === 'browserMedia' && BROWSER_MEDIA.includes(value)) settings.browserMedia = value;
   else if (key === 'name' && typeof value === 'string') settings.name = cleanName(value);
+  else if (key === 'birthday' && typeof value === 'string') {
+    const birthday = cleanBirthday(value);
+    if (birthday === null) throw new Error('День народження вкажіть як ДД.ММ, наприклад 01.01.');
+    settings.birthday = birthday;
+  }
   else throw new Error(`unknown setting ${String(key).slice(0, 40)}`);
   if (key !== 'autostart') save();
   if (key === 'faceit') checkFaceit();
   if (key === 'color') {
+    petColor = null; // worked out again by the refresh below
     tray.setImage(trayIcon(settings.color));
   }
   if (key === 'color' || key === 'name') send();
@@ -355,7 +401,21 @@ function setSchedule(data) {
 const status = () => ({
   pet: state.manualHidden ? 'stopped' : state.faceit ? 'faceit' : state.blocked ? 'fullscreen' : 'shown',
   claude: tracker.state(Date.now()),
+  preview: preview?.scene ?? null,
+  asking: petClaude === 'ask',
 });
+
+// Shows one animation for a while; null stops it.
+function playPreview(scene) {
+  if (scene === null) preview = null;
+  else {
+    if (!isAnimation(scene)) throw new Error('unknown animation');
+    if (asleep || state.blocked) throw new Error('Жучок зараз схований, тому показати анімацію не може.');
+    if (petClaude === 'ask') throw new Error('Claude чекає на вас: анімацію можна буде показати після відповіді.');
+    preview = { scene, until: Date.now() + PREVIEW_MS };
+  }
+  refresh();
+}
 
 function startWatcher() {
   const failed = (message) => {
@@ -364,8 +424,9 @@ function startWatcher() {
     refresh();
   };
   try {
-    watcher = startWatch({
+    watcher = startSystemWatcher({
       tempDir: path.join(app.getPath('userData'), 'temp'),
+      screen,
       onReport: (raw) => {
         report = raw;
         refresh();
@@ -382,6 +443,7 @@ function setDragging(on) {
   if (on) {
     clearTimeout(nextTimer); // the user wins over whatever the pet was doing
     const cursor = screen.getCursorScreenPoint();
+    dragFrom = { cursor, spot: spotNow ?? homeSpot() };
     const { x, y } = petBounds();
     const offset = { x: cursor.x - x, y: cursor.y - y };
     dragTimer = setInterval(() => {
@@ -390,11 +452,12 @@ function setDragging(on) {
     }, 14); // one clock tick, as when it walks
   } else if (dragTimer) {
     dragTimer = null;
-    const bounds = petBounds();
-    const home = clampPosition(homeOf({ ...bounds, y: bounds.y - below() }, BASE), BASE, workAreas());
-    Object.assign(settings, home);
-    save();
-    brain.drop(home, Date.now());
+    const home = dragHome(dragFrom.spot, dragFrom.cursor, screen.getCursorScreenPoint(), BASE, workAreas());
+    if (home) {
+      Object.assign(settings, home);
+      save();
+      brain.drop(home, Date.now());
+    }
     refresh();
   }
 }
@@ -437,7 +500,7 @@ function createWindow() {
     },
   });
   win.setAlwaysOnTop(true, 'screen-saver'); // the highest level, above fullscreen windows
-  win.setIgnoreMouseEvents(true);
+  if (clickThrough) win.setIgnoreMouseEvents(true);
   win.on('closed', () => clearInterval(cursorTimer));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -473,10 +536,17 @@ function createTray() {
   buildMenu();
 }
 
-if (!app.requestSingleInstanceLock()) {
+const x11Args = x11Relaunch();
+
+if (x11Args) {
+  process.env.PERSONAZHYK_X11_RELAUNCH = '1';
+  app.relaunch({ args: x11Args });
+  app.exit(0);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.setAppUserModelId(APP_ID); // also the name of the autostart entry
+  delete process.env.PERSONAZHYK_X11_RELAUNCH;
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID); // also the name of the autostart entry
   app.on('second-instance', (_e, argv) => {
     if (argv.includes('--launcher')) app.whenReady().then(() => launcher?.open());
   });
@@ -493,8 +563,9 @@ if (!app.requestSingleInstanceLock()) {
     gamesFile = path.join(app.getPath('userData'), 'games.json');
 
     const fromPet = (e) => e.sender === win.webContents;
-    ipcMain.on('click-through', (e, on) => fromPet(e) && win.setIgnoreMouseEvents(Boolean(on)));
+    ipcMain.on('click-through', (e, on) => fromPet(e) && clickThrough && win.setIgnoreMouseEvents(Boolean(on)));
     ipcMain.on('dragging', (e, on) => fromPet(e) && setDragging(Boolean(on)));
+    ipcMain.on('open-animations', (e) => fromPet(e) && launcher?.open('anim'));
 
     createWindow();
     helpers = createHelpers({
@@ -502,10 +573,18 @@ if (!app.requestSingleInstanceLock()) {
         isDestroyed: () => win.isDestroyed(),
         isVisible: () => win.isVisible(),
         moveTop: () => win.moveTop(),
-        getBounds: petBounds,
+        // During a feast or a wide preview the desks are laid out around that scene, whatever is shown
+        // meanwhile. Any other preview, wider or lower than usual, must not move them.
+        getBounds: () => {
+          if (spotNow && WIDE_SCENES.has(room)) return sceneBounds(spotNow, BASE, sizeOf(room), workAreas());
+          return preview && spotNow ? { ...spotNow, ...BASE } : petBounds();
+        },
       }),
       areaOf: (bounds) => screen.getDisplayMatching(bounds).workArea,
-      gap: sizeOf('work').width / 2,
+      // Beside a wide holiday scene the other desks stand further out. A wide preview moves them out too.
+      gap: () => sizeOf(room).width / 2,
+      // Which side the manager takes follows the feast, not the scene: a question must not move the desks.
+      offCentre: () => (PET_RIGHT[AT_WORK[room] ?? room] ?? 0) * CELL,
       onError: logError,
     });
     createTray();
@@ -517,7 +596,16 @@ if (!app.requestSingleInstanceLock()) {
       change,
       setSchedule,
       setStopped,
+      playPreview,
       logError,
+      about: (hooks) => collect({
+        appDir: APP_DIR,
+        version: app.getVersion(),
+        hooks,
+        watcher: watcher?.status?.() ?? null,
+        petState: status().pet,
+        errorLog: path.join(app.getPath('userData'), 'error.log'),
+      }),
     });
     listen();
     if (process.argv.includes('--launcher')) launcher.open();
@@ -526,6 +614,11 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-removed', refresh);
     screen.on('display-added', refresh);
     screen.on('display-metrics-changed', refresh);
+  }).catch((err) => {
+    // A start that fails half way must not be silent.
+    logError(`cannot start: ${err.stack ?? err.message}`);
+    dialog.showErrorBox('Персонажик не запустився', err.message);
+    app.exit(1);
   });
   app.on('will-quit', () => {
     faceitWatch?.stop();

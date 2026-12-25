@@ -27,7 +27,7 @@ function loadToken(file) {
 // Without a port the file only keeps the token (the pet is not running).
 function writeServerFile(file, data) {
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 }); // the token is private (Windows ignores this)
   fs.renameSync(tmp, file);
 }
 

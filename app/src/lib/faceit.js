@@ -32,7 +32,13 @@ async function isRunning(names, list = tasklist) {
 // Asks now and then every few seconds; onResult(running) after each check. A failed or slow check
 // keeps the last answer, so it cannot bring the pet back in the middle of a match. With no answer
 // yet, or after MISSES failures in a row, it is "not running": errors must not hide the pet forever.
-function watchClient({ names, onResult, onError = () => {}, list = tasklist, interval = POLL }) {
+function watchClient({ names, onResult, onError = () => {}, list, interval = POLL, platform = process.platform }) {
+  // There is no FACEIT client outside Windows, and no tasklist either.
+  if (!list && platform !== 'win32') {
+    const answer = setImmediate(onResult, false);
+    return { stop: () => clearImmediate(answer) };
+  }
+  list ??= tasklist;
   let stopped = false;
   let timer = null;
   let running = false;
