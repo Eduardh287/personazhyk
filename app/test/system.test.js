@@ -70,18 +70,18 @@ test('autostart reflects what Windows says', () => {
   const calls = [];
   let answer = { openAtLogin: false, launchItems: [] };
   const app = { getLoginItemSettings: (o) => (calls.push(o), answer), setLoginItemSettings: (o) => calls.push(o) };
-  writeAutostart(app, 'C:\\e\\electron.exe', 'C:\\my app', true);
+  writeAutostart(app, 'C:\\e\\electron.exe', 'C:\\my app', true, 'win32');
   assert.deepStrictEqual(calls[0], { path: 'C:\\e\\electron.exe', args: ['C:\\my app'], openAtLogin: true, enabled: true });
-  assert.strictEqual(readAutostart(app, 'e', 'a'), false);
+  assert.strictEqual(readAutostart(app, 'e', 'a', 'win32'), false);
   answer = { openAtLogin: true, launchItems: [{ name: APP_ID, enabled: true }] };
-  assert.strictEqual(readAutostart(app, 'e', 'a'), true);
+  assert.strictEqual(readAutostart(app, 'e', 'a', 'win32'), true);
   answer.launchItems[0].enabled = false; // switched off in Task Manager
-  assert.strictEqual(readAutostart(app, 'e', 'a'), false);
+  assert.strictEqual(readAutostart(app, 'e', 'a', 'win32'), false);
 });
 
 test('programs are found by full path only', () => {
   const env = { Path: '.;bin;"C:\\tools"', ProgramFiles: 'C:\\Program Files' };
-  const has = (...files) => ({ env, exists: (f) => files.includes(f) });
+  const has = (...files) => ({ env, exists: (f) => files.includes(f), platform: 'win32' });
   assert.strictEqual(findNode(has('C:\\tools\\node.exe')), 'C:\\tools\\node.exe');
   assert.strictEqual(findNode(has('node.exe', 'bin\\node.exe')), null);
   assert.strictEqual(findGit(has('C:\\Program Files\\Git\\cmd\\git.exe')), 'C:\\Program Files\\Git\\cmd\\git.exe');

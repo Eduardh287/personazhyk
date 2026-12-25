@@ -33,7 +33,7 @@ test('the title comes from the input, else from the title records of the transcr
   const made = transcript('b', [{ type: 'ai-title', aiTitle: 'Made up title' }]);
   assert.deepStrictEqual(titleFromTranscript(made), { title: 'Made up title', source: 'ai' });
   assert.strictEqual(describe({ transcript_path: made }).session_title_source, 'ai');
-  const event = describe({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, cwd: 'C:\\work\\my-app', prompt: 'SECRET' }, {});
+  const event = describe({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, cwd: path.resolve('/work/my-app'), prompt: 'SECRET' }, {});
   assert.deepStrictEqual(event, { hook_event_name: 'Stop', session_id: 's', session_title: 'Renamed now', session_folder: 'my-app' });
   assert.strictEqual(describe({ session_title: 'From input', transcript_path: file }).session_title, 'From input');
   // nothing of a hook input's other fields, and failures are silent

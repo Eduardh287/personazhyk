@@ -132,7 +132,7 @@ test('no git, no repository, no origin: a clear refusal', async () => {
 
 test('the finishing script waits for the pet, installs, and starts it again', async () => {
   const appDir = path.join(dir, 'finish');
-  write(appDir, 'node_modules/electron/dist/electron.exe', '');
+  write(appDir, `node_modules/electron/dist/electron${process.platform === 'win32' ? '.exe' : ''}`, '');
   const steps = [];
   let alive = 2;
   await finish(1, appDir, path.join(dir, 'u.log'), {

@@ -1,6 +1,7 @@
 // The Linux counterpart of watch.ps1: it reports the same shape (see report.js), rectangles in X11
 // pixels. Only tools that may already be installed are used: xprop and xwininfo for X11 windows,
-// /proc for the foreground program, dbus-send or gdbus for MPRIS media players. A missing tool
+// /proc for the foreground program, dbus-send or gdbus for MPRIS media players. On Hyprland the
+// windows come from hyprctl instead (hyprland.js). A missing tool
 // switches off its part and is listed by status().
 //
 // No window title is asked for, parsed or kept. (xwininfo -tree prints titles next to the sizes;
@@ -14,6 +15,7 @@ const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { findTool } = require('../programs');
+const { parseClients, parseMonitors, watchedWindows } = require('./hyprland');
 
 const INTERVAL = 2000;
 const STALE = 10000; // a window's properties are asked again after this long
@@ -159,7 +161,7 @@ function runTool(file, args) {
 function startLinuxWatch({
   onReport, onError = () => {}, monitors, ledges = true, env = process.env, ownPid = process.pid,
   which = (name) => findTool(name, { env, platform: 'linux' }), run = runTool, spawnChild = spawn,
-  exeOf = exeOfPid, interval = INTERVAL, delays = RETRY, now = Date.now,
+  exeOf = exeOfPid, interval = INTERVAL, delays = RETRY, now = Date.now, hyprctl = null,
 }) {
   const x11 = Boolean(env.DISPLAY);
   const tools = { xprop: which('xprop'), xwininfo: which('xwininfo'), 'dbus-send': which('dbus-send'), gdbus: which('gdbus') };
@@ -184,7 +186,20 @@ function startLinuxWatch({
     lastError = `${what}: ${String(err?.message ?? err).split('\n')[0]}`.slice(0, 200);
   };
 
+  async function lookAtHyprland() {
+    try {
+      const screens = parseMonitors(await hyprctl.run(['-j', 'monitors']));
+      const seen = watchedWindows(parseClients(await hyprctl.run(['-j', 'clients']), ownPid), screens);
+      root.active = seen.active;
+      return seen.windows;
+    } catch (err) {
+      note('hyprctl', err);
+      return [];
+    }
+  }
+
   async function lookAtWindows() {
+    if (hyprctl) return lookAtHyprland();
     if (!x11 || !tools.xprop) return [];
     const ids = root.order.slice().reverse();
     if (root.active && !ids.includes(root.active)) ids.unshift(root.active);
@@ -283,7 +298,7 @@ function startLinuxWatch({
   }
 
   function startSpy() {
-    if (stopped || !x11 || !tools.xprop) return;
+    if (stopped || hyprctl || !x11 || !tools.xprop) return;
     let pending = '';
     let dead = false;
     const fail = (message) => {
@@ -328,7 +343,7 @@ function startLinuxWatch({
       clearTimeout(retry);
       spy?.kill();
     },
-    status: () => ({ tools, bus, x11, ...counts, lastError }),
+    status: () => ({ tools, bus, x11, hyprland: Boolean(hyprctl), ...counts, lastError }),
   };
 }
 

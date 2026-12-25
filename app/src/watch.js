@@ -8,9 +8,9 @@ const STABLE = 10 * 60 * 1000; // after running this long it gets all its tries 
 
 // Runs watch.ps1 as a child. The script is passed as -Command text, so no execution policy
 // flags are needed. onReport(report) reports changes; onError(message) is called each time it dies.
-function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = RETRY }) {
+function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = RETRY, systemRoot = process.env.SystemRoot }) {
   const script = fs.readFileSync(path.join(__dirname, 'watch.ps1'), 'utf8');
-  const exe = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const exe = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // Add-Type writes temporary files: keep them inside the app's own folder.
   fs.mkdirSync(tempDir, { recursive: true });
 

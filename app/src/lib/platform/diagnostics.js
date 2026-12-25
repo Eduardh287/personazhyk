@@ -75,12 +75,35 @@ const HOOKS = { yes: 'підключені', partial: 'підключені не
 const WATCHED = { xprop: 'вікна', xwininfo: 'розміри вікон', 'dbus-send': 'медіа', gdbus: 'медіа (запасний)' };
 const yes = (value) => (value ? 'є' : 'НЕМАЄ');
 
+// Which package has to be installed for the pet to see windows, or ''.
+function toolNotice(watcher) {
+  if (!watcher || watcher.hyprland || !watcher.tools) return '';
+  const missing = ['xprop', 'xwininfo'].filter((name) => !watcher.tools[name]);
+  if (missing.length === 0) return '';
+  return `Жучок не бачить вікон: бракує ${missing.join(' і ')}. Встановіть пакет (Debian/Ubuntu: x11-utils; `
+    + 'Arch: xorg-xprop, xorg-xwininfo; Fedora: xprop, xwininfo) і перезапустіть жучка.';
+}
+
+// The "where are the windows" row.
+function placementText({ hyprland, unverified, several, shift, scale, unpinned, confined, lost, lastError }) {
+  const parts = [];
+  if (hyprland) parts.push(`Hyprland: положення вікон звіряються${shift ? `, зсув ${shift.x}, ${shift.y}` : ''}`);
+  else if (unverified && several) parts.push('не звіряються, жучок тримається одного монітора');
+  else parts.push('не звіряються');
+  if (scale && scale !== 1) parts.push(`масштаб XWayland ${scale}`);
+  if (unpinned) parts.push('не закріплюється на всіх робочих столах');
+  if (confined) parts.push('виправлення не сходиться');
+  if (lost) parts.push('жучок поза екраном');
+  if (lastError) parts.push(lastError);
+  return parts.join('; ');
+}
+
 // Returns { rows: [[label, value]], errors: [line] }.
 function collect({
   appDir, version, electron = process.versions.electron, hooks, watcher, petState, errorLog,
   platform = process.platform, env = process.env, argv = process.argv, arch = process.arch,
   kernel = os.release(), home = os.homedir(), user = userName(), read = (f) => fs.readFileSync(f, 'utf8'),
-  exists = fs.existsSync, commit = commitOf(appDir, read),
+  exists = fs.existsSync, commit = commitOf(appDir, read), placement = null,
 }) {
   const linux = platform === 'linux';
   const claude = findTool('claude', { env, exists, platform, home })
@@ -99,12 +122,17 @@ function collect({
   if (linux) {
     rows.push(['Інструменти', Object.entries(WATCHED).map(([name, what]) =>
       `${name} (${what}): ${yes(findTool(name, { env, exists, platform, home }))}`).join('; ')]);
+    if (env.HYPRLAND_INSTANCE_SIGNATURE) rows.push(['Hyprland', `hyprctl: ${yes(findTool('hyprctl', { env, exists, platform, home }))}`]);
+    if (placement) rows.push(['Положення вікон', redact(placementText(placement), { home, user }).slice(0, LINE_MAX * 2)]);
+    const missing = toolNotice(watcher);
+    if (missing) rows.push(['Увага', missing]);
     rows.push(['Стеження', watcher
       ? `працює: вікон ${watcher.windows}, плеєрів ${watcher.players}, звітів ${watcher.reports}${watcher.x11 ? '' : '; немає DISPLAY'}`
       : `не працює (жучок: ${petState})`]);
     if (watcher?.lastError) rows.push(['Помилка стеження', redact(watcher.lastError, { home, user }).slice(0, LINE_MAX)]);
     if (backend({ argv, env, platform }) !== 'x11') {
-      rows.push(['Обмеження Wayland', 'жучок бачить лише вікна XWayland, на вікна не застрибує, прозорі краї вікна жучка ловлять кліки']);
+      const unseen = watcher?.hyprland ? '' : 'жучок бачить лише вікна XWayland, на вікна не застрибує, ';
+      rows.push(['Обмеження Wayland', `${unseen}прозорі краї вікна жучка ловлять кліки`]);
     }
   } else rows.push(['Стеження', 'на цій системі ще не реалізоване']);
   let errors = [];
@@ -125,4 +153,4 @@ function userName() {
   }
 }
 
-module.exports = { redact, distroName, commitOf, collect };
+module.exports = { redact, distroName, commitOf, collect, toolNotice };

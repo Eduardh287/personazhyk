@@ -60,6 +60,21 @@ function keepMode(file, original, { platform = process.platform, io = fs } = {})
   io.chmodSync(file, original === null ? 0o600 : io.statSync(original).mode & 0o777);
 }
 
+// Copies the file beside itself, named after the time. Two changes within one millisecond get a
+// number added: an older copy is never overwritten.
+function copyAside(file, now = new Date()) {
+  const name = `${file}.bak-personazhyk-${now.toISOString().replace(/[:.]/g, '-')}`;
+  for (let n = 1; ; n++) {
+    const backup = n === 1 ? name : `${name}-${n}`;
+    try {
+      fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+      return backup;
+    } catch (err) {
+      if (err.code !== 'EEXIST' || n >= 1000) throw err;
+    }
+  }
+}
+
 // Returns { changed, backup }. Throws without touching the file if it cannot be understood.
 function editSettings(file, change) {
   let target = file;
@@ -85,8 +100,7 @@ function editSettings(file, change) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   let backup = null;
   if (text !== null) {
-    backup = `${target}.bak-personazhyk-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    fs.copyFileSync(target, backup, fs.constants.COPYFILE_EXCL);
+    backup = copyAside(target);
   }
   const tmp = `${target}.personazhyk-tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
@@ -142,5 +156,5 @@ function main([action, file, ...rest]) {
   }
 }
 
-module.exports = { EVENTS, WRAPPER, install, keepMode, remove, status };
+module.exports = { EVENTS, WRAPPER, copyAside, install, keepMode, remove, status };
 if (require.main === module) process.exitCode = main(process.argv.slice(2));

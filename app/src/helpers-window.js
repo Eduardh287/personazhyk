@@ -8,7 +8,7 @@ const { SPEED } = require('./lib/manager');
 const LINGER = 7000; // ms at least the managers get to walk off after everybody else has gone
 const NOBODY = { desks: [], extra: 0, helpers: [], managers: [], own: null };
 
-function createHelpers({ pet, areaOf, gap, offCentre, onError }) {
+function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {} }) {
   let win = null;
   let ready = false; // the page has painted
   let crew = []; // subagent helpers
@@ -44,6 +44,7 @@ function createHelpers({ pet, areaOf, gap, offCentre, onError }) {
       },
     });
     win.setIgnoreMouseEvents(true); // helpers never catch the mouse
+    manage(win, bounds);
     win.on('closed', () => {
       win = null;
       ready = false;

@@ -7,15 +7,15 @@ Claude Code.
 optional local hooks, watches videos and games with you and lives by the clock. It is an unofficial
 hobby project, **not affiliated with or endorsed by Anthropic**. Anti-cheat compatibility has not
 been assessed. The interface and docs are in Ukrainian. MIT license.
-Linux (x86_64) support is experimental: it has never been run on a real Linux system, and no
+Linux (x86_64) support is experimental: the current code has not been verified on real Linux, and no
 ready-made download is published. macOS is not supported.
 
 ## Важливо знати
 
 - Це неофіційний аматорський проєкт. Він **не пов'язаний з Anthropic і не схвалений нею**.
   Claude і Claude Code - назви продуктів Anthropic.
-- Підтримується **Windows 11**. **Linux (x86_64) - пробна версія, яку ще жодного разу не запускали
-  на справжньому Linux** (див. [Linux](#linux-пробна-версія)). macOS не підтримується.
+- Підтримується **Windows 11**. **Linux (x86_64) - пробна версія, поточний код якої на
+  справжньому Linux ще не перевірений** (див. [Linux](#linux-пробна-версія)). macOS не підтримується.
 - **Сумісність з античитами не оцінювалась.** Якщо граєте в гру з античитом і хвилюєтесь,
   вийдіть з жучка перед грою.
 - Автозапуск **вимкнений**, доки ви самі не ввімкнете «Запускати з Windows» у налаштуваннях.
@@ -67,7 +67,8 @@ ready-made download is published. macOS is not supported.
 
 ## Linux (пробна версія)
 
-На справжньому Linux жучка ще не запускали, тож щось може не працювати. Готового архіву
+Був один пробний запуск на справжньому Linux (Hyprland, із системним Electron іншої версії);
+виправлення після нього на справжній машині ще не перевірені, тож щось може не працювати. Готового архіву
 для завантаження немає: його збирають самі з цього репозиторію та офіційного zip Electron, як
 описано в [app/README.md](app/README.md#linux-пробна-версія).
 
@@ -206,6 +207,10 @@ ready-made download is published. macOS is not supported.
 
 Замість PowerShell застосунок викликає наявні в системі програми:
 
+- на Hyprland - `hyprctl`: монітори та список вікон (положення, розмір, номер процесу, робочий
+  стіл, стан). У списку є й **заголовки вікон**: застосунок їх не копіює, не зберігає й не
+  показує, лише впізнає за ними власні вікна (спершу відібрані за номером свого процесу). Свої
+  вікна він закріплює командою `hyprctl dispatch` (`hl.dsp.window.pin`, на старіших версіях `pin`). Тоді `xprop` і `xwininfo` не викликаються;
 - `xprop`: яке вікно активне, порядок вікон, робочий стіл; для кожного вікна - стан, тип, номер
   процесу, робочий стіл і розміри рамок;
 - `xwininfo -root -tree`: розміри й положення вікон. У його виводі є й **заголовки вікон**:

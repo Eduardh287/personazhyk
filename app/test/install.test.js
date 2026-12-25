@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { EVENTS, install, remove, status } = require('../hook/install');
+const { EVENTS, copyAside, install, remove, status } = require('../hook/install');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-install-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -112,4 +112,14 @@ test('the status tells connected, outdated and not connected apart, without writ
   remove(f);
   assert.strictEqual(status(f), 'no');
   assert.throws(() => status(file('{')));
+});
+
+test('two copies within one millisecond both stay', () => {
+  const settings = file('one');
+  const now = new Date(0);
+  const first = copyAside(settings, now);
+  fs.writeFileSync(settings, 'two');
+  const second = copyAside(settings, now);
+  assert.strictEqual(second, `${first}-2`);
+  assert.deepStrictEqual([fs.readFileSync(first, 'utf8'), fs.readFileSync(second, 'utf8')], ['one', 'two']);
 });

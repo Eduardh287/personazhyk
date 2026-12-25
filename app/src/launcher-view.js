@@ -233,6 +233,9 @@ function render(next) {
   const { settings, hooks } = state;
   $('status').textContent = `${PET[state.pet]} ${CLAUDE[state.claude]}`;
   $('toggle').textContent = state.pet === 'stopped' ? 'Показати жучка' : 'Зупинити жучка';
+  $('notice').textContent = state.notice?.text ?? '';
+  $('notice').hidden = !state.notice?.text;
+  $('recover').hidden = !state.notice?.recover;
   $('preview-name').textContent = settings.name;
   $('preview-name').hidden = !settings.name;
   for (const button of all('#colors button')) button.ariaPressed = String(button.dataset.color === settings.color);
@@ -271,7 +274,7 @@ showTab(location.hash.slice(1));
 $('anim-stop').addEventListener('click', () => call(host.preview(null)));
 
 $('toggle').addEventListener('click', () => call(host.action(state.pet === 'stopped' ? 'show' : 'stop')));
-for (const id of ['shortcut', 'quit', 'connect', 'disconnect', 'restart']) {
+for (const id of ['shortcut', 'quit', 'recover', 'connect', 'disconnect', 'restart']) {
   $(id).addEventListener('click', () => call(host.action(id)));
 }
 for (const button of all('#colors button')) button.addEventListener('click', () => call(host.set('color', button.dataset.color)));

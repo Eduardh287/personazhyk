@@ -18,6 +18,7 @@ test('a watcher that dies is started again, a limited number of times', async ()
   const watcher = startWatch({
     tempDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pet-watch-')),
     onReport() {},
+    systemRoot: 'C:\\Windows',
     onError: (message) => errors.push(message),
     spawnChild: () => children[children.push(fakeChild()) - 1],
     delays: [1, 1],
@@ -37,6 +38,7 @@ test('stopping cancels a pending restart', async () => {
   const watcher = startWatch({
     tempDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pet-watch-')),
     onReport() {},
+    systemRoot: 'C:\\Windows',
     onError() {},
     spawnChild: () => { count += 1; child = fakeChild(); return child; },
     delays: [5],

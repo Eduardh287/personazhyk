@@ -32,7 +32,7 @@ async function finish(pid, appDir, log, { run = execFileSync, start = spawn, run
   const name = process.platform === 'win32' ? 'electron.exe' : 'electron';
   const electron = path.join(appDir, 'node_modules', 'electron', 'dist', name);
   if (fs.existsSync(electron)) start(electron, [appDir, '--launcher'], { cwd: appDir, env, detached: true, stdio: 'ignore' }).unref();
-  else note('electron.exe is missing, see README');
+  else note(`${name} is missing, see README`);
 }
 
 module.exports = { finish };

@@ -83,7 +83,7 @@ function runHook(script, serverFile, input) {
 
 const input = JSON.stringify({
   hook_event_name: 'PreToolUse', session_id: 's', tool_name: 'Bash',
-  tool_input: { command: 'secret' }, cwd: 'C:\\secret\\my-app', transcript_path: 'secret',
+  tool_input: { command: 'secret' }, cwd: path.resolve('/secret/my-app'), transcript_path: 'secret',
 });
 
 test('the hook forwards only the allowed fields, silently', async () => {

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, screen: electronScreen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { CELL, GRIDS, PET_RIGHT } = require('./pet');
@@ -22,7 +22,8 @@ const { shouldShow } = require('./lib/visibility');
 const { PREVIEW_MS, isAnimation, keepPreview } = require('./previews');
 const { backend, toDip, x11Relaunch } = require('./lib/platform');
 const { startWatcher: startSystemWatcher } = require('./lib/platform/watcher');
-const { collect } = require('./lib/platform/diagnostics');
+const { collect, toolNotice } = require('./lib/platform/diagnostics');
+const { createPlacement } = require('./lib/platform/placement');
 const { trayIcon } = require('./tray-icon');
 
 const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
@@ -38,6 +39,7 @@ const detector = createWatcher();
 // Through XWayland the pointer is unknown while it is over other windows, so the pet's window could
 // never learn that the pointer came back to it: it stays clickable there.
 const clickThrough = !['xwayland', 'wayland'].includes(backend());
+const screen = createPlacement(electronScreen); // Electron's own, except on Linux
 
 let win;
 let tray;
@@ -501,6 +503,7 @@ function createWindow() {
   });
   win.setAlwaysOnTop(true, 'screen-saver'); // the highest level, above fullscreen windows
   if (clickThrough) win.setIgnoreMouseEvents(true);
+  screen.manage?.(win, 'Персонажик: жучок');
   win.on('closed', () => clearInterval(cursorTimer));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -518,6 +521,20 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
+// For a pet that cannot be seen (Linux): the next monitor.
+function recoverPet() {
+  const home = screen.recover(settings, BASE);
+  Object.assign(settings, home);
+  save();
+  brain.drop(home, Date.now());
+  refresh();
+}
+
+const linuxNotice = () => ({
+  text: [screen.status?.().text, toolNotice(watcher?.status?.())].filter(Boolean).join(' '),
+  recover: Boolean(screen.status?.().several),
+});
+
 function buildMenu() {
   const toggle = (label, key) => ({ label, type: 'checkbox', checked: settings[key], click: (item) => change(key, item.checked) });
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -525,6 +542,7 @@ function buildMenu() {
     { label: 'Показати / сховати', click: () => setStopped(!state.manualHidden) },
     toggle('Ховати на повному екрані', 'hideOnFullscreen'),
     toggle('Спокійний режим', 'calm'),
+    ...(screen.status?.().several ? [{ label: 'Жучка не видно? На інший монітор', click: recoverPet }] : []),
     { type: 'separator' },
     { label: 'Вийти', click: () => app.quit() },
   ]));
@@ -567,8 +585,11 @@ if (x11Args) {
     ipcMain.on('dragging', (e, on) => fromPet(e) && setDragging(Boolean(on)));
     ipcMain.on('open-animations', (e) => fromPet(e) && launcher?.open('anim'));
 
+    screen.prefer?.(settings);
     createWindow();
+    screen.onLost?.(() => launcher?.open('home'));
     helpers = createHelpers({
+      manage: (window, bounds) => screen.manage?.(window, 'Персонажик: ряд', bounds),
       pet: () => ({
         isDestroyed: () => win.isDestroyed(),
         isVisible: () => win.isVisible(),
@@ -598,12 +619,15 @@ if (x11Args) {
       setStopped,
       playPreview,
       logError,
+      linuxNotice,
+      recoverPet,
       about: (hooks) => collect({
         appDir: APP_DIR,
         version: app.getVersion(),
         hooks,
         watcher: watcher?.status?.() ?? null,
         petState: status().pet,
+        placement: screen.status?.() ?? null,
         errorLog: path.join(app.getPath('userData'), 'error.log'),
       }),
     });

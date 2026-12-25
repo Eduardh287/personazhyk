@@ -16,7 +16,7 @@ const { trayIcon } = require('./tray-icon');
 
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
 
-function createLauncher({ appDir, settings, schedule, status, change, setSchedule, setStopped, playPreview, logError, about }) {
+function createLauncher({ appDir, settings, schedule, status, change, setSchedule, setStopped, playPreview, logError, about, linuxNotice, recoverPet }) {
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
@@ -51,6 +51,7 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
       schedule: schedule(),
       hooks: claude(),
       update: applying ? null : pending(), // mid-install it is not "unfinished" yet
+      notice: process.platform === 'linux' ? linuxNotice?.() : null,
     };
   }
 
@@ -80,6 +81,11 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     stop: () => setStopped(true),
     show: () => setStopped(false),
     quit: () => app.quit(),
+    recover() {
+      if (process.platform !== 'linux') throw new Error('unknown action');
+      recoverPet();
+      return 'Жучка перенесено на наступний монітор. Якщо його все ще не видно, натисніть ще раз.';
+    },
     shortcut() {
       if (process.platform === 'linux') {
         const png = path.join(app.getPath('userData'), 'pet.png');
