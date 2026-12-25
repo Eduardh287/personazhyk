@@ -35,7 +35,11 @@ function createTracker() {
       session.title = event.session_title;
       session.named = !made;
     }
-    if (event.session_folder) session.folder ??= event.session_folder;
+    // The first events of a session come before its project's name is written, with the folder only.
+    if (event.session_folder) {
+      if (event.session_folder_source === 'project') session.folder = event.session_folder;
+      else session.folder ??= event.session_folder;
+    }
     if (name === 'Notification') {
       // Other notifications (idle reminder, login) say nothing about the state.
       if (ASK_NOTIFICATIONS.has(event.notification_type)) session.notice = now;

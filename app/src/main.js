@@ -1,20 +1,26 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, screen: electronScreen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, powerMonitor, screen: electronScreen, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { CELL, GRIDS, PET_RIGHT } = require('./pet');
 const { clampPosition, sceneBounds, dragHome } = require('./lib/position');
 const { createBrain, isNear } = require('./lib/brain');
+const { toss } = require('./lib/motion');
+const { createStroke, flick } = require('./lib/play');
 const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
+const { createReactions } = require('./lib/reactions');
+const { SCENES: FAMILY_SCENES, roomThings, createFamily } = require('./lib/family');
+const { createMemory, itemOpen } = require('./lib/memory');
+const { createWeather } = require('./lib/weather');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { createRoster } = require('./lib/roster');
 const { editProject } = require('./lib/projects');
 const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
-const { AT_WORK, WIDE_SCENES, roomScene, cleanBirthday, wearsScarf } = require('./lib/holidays');
+const { AT_WORK, WIDE_SCENES, roomScene, feastMirrored, cleanBirthday, wearsScarf } = require('./lib/holidays');
 const { createHelpers } = require('./helpers-window');
-const { BROWSER_MEDIA, COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
+const { BROWSER_MEDIA, CITY_MAX, COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
 const { watchClient } = require('./lib/faceit');
 const { APP_ID, writeAutostart } = require('./lib/autostart');
 const { createLauncher } = require('./launcher');
@@ -32,16 +38,37 @@ const APP_DIR = path.join(__dirname, '..');
 const LABEL_ROW = 16; // px above the pet for its name
 // The widest a session's name may be over the pet: the next desk's label starts just beyond half of it.
 const TAG_MAX = 72;
+const STROKE_MARGIN = 12; // px around the pet's box that still count as stroking it
+const DESKS_EVERY = 200; // ms between updates of the desks while the pet is off playing
+const PRESENT = 5 * 60; // s since the last input within which somebody is at the computer
+// Why feeding or the game cannot happen, see brain.cannot.
+const WHY = {
+  hidden: 'Жучок зараз схований.',
+  asking: 'Claude чекає на вас: спершу відповідь.',
+  calm: 'У спокійному режимі жучок не бігає, тому гри немає.',
+  watching: 'Зараз відео чи гра: жучок дивиться разом з вами, тому гри немає.',
+  full: 'На екрані жучка щось на весь екран, тому гри немає.',
+  game: 'Триває гра «Спіймай».',
+  feast: 'Жучок зараз працює під час свята, спробуйте пізніше.',
+  busy: 'Жучок зараз зайнятий, спробуйте за мить.',
+};
 const tracker = createTracker();
 const brain = createBrain();
 const roster = createRoster();
 const detector = createWatcher();
+const stroke = createStroke();
 // Through XWayland the pointer is unknown while it is over other windows, so the pet's window could
 // never learn that the pointer came back to it: it stays clickable there.
 const clickThrough = !['xwayland', 'wayland'].includes(backend());
+const reactions = createReactions();
+// Seconds since the last key or mouse movement, never which. Under Wayland it cannot be trusted.
+const idleTime = ['xwayland', 'wayland'].includes(backend()) ? null : () => powerMonitor.getSystemIdleTime();
 const screen = createPlacement(electronScreen); // Electron's own, except on Linux
 
 let win;
+let family;
+let memory;
+let weather;
 let tray;
 let settings;
 let settingsFile;
@@ -50,6 +77,12 @@ let gamesFile;
 let watcher = null;
 let dragTimer = null;
 let dragFrom = null; // the cursor and the pet's spot when the drag began
+let dragTrail = []; // where the cursor was lately, to tell a throw from a drag
+let note = null; // words over the pet in place of its name: the score, «Я наївся!»
+let menuShows = ''; // what the tray menu was built from
+let desksBy = null; // the desks stay by this spot while the pet is off playing and on its way back
+let desksAt = 0;
+let fullScreens = []; // per screen: is something fullscreen there
 let nextTimer = null;
 let scene = 'stand';
 let flip = false;
@@ -93,15 +126,16 @@ function save() {
 }
 
 // How far right of the middle of its window the pet itself is drawn.
-const offCentre = () => (PET_RIGHT[scene] ?? 0) * CELL;
+const offCentre = () => (PET_RIGHT[scene] ?? 0) * CELL * (flip ? -1 : 1); // negative: left of it
 
 // The window is the pet's box, plus room for its name when it has one.
-const tag = () => sessionTag ?? settings.name;
+const tag = () => note ?? sessionTag ?? settings.name;
+const narrow = () => Boolean(sessionTag) && !note; // beside the desks a session's name is cut short
 
 function padding() {
   if (!tag()) return { top: 0, side: 0 };
-  const wide = Math.min([...tag()].length * 8 + 12, sessionTag ? TAG_MAX : Infinity);
-  return { top: LABEL_ROW, side: Math.max(0, Math.ceil(offCentre() + (wide - sizeOf(scene).width) / 2)) };
+  const wide = Math.min([...tag()].length * 8 + 12, narrow() ? TAG_MAX : Infinity);
+  return { top: LABEL_ROW, side: Math.max(0, Math.ceil(Math.abs(offCentre()) + (wide - sizeOf(scene).width) / 2)) };
 }
 
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
@@ -159,7 +193,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, peek, festive, scarf, seated, color: petColor ?? settings.color, growth: settings.flower.stage, name: tag(), narrow: Boolean(sessionTag), side: placed.left, roof: placed.roof });
+  win.webContents.send('scene', { scene, flip, peek, festive, scarf, wear: settings.wear, seated, color: petColor ?? settings.color, growth: settings.flower.stage, things: roomThings(settings.family.days), name: tag(), narrow: narrow(), side: placed.left, roof: placed.roof });
 }
 
 const screenOf = (rect) => {
@@ -186,6 +220,25 @@ function readFiles(now) {
   files = { at: now, schedule: loadSchedule(scheduleFile), games: loadGames(gamesFile) };
 }
 
+// Is somebody at the computer? Always taken as yes where that cannot be told.
+const present = () => !idleTime || idleTime() < PRESENT;
+
+function keepMemory() {
+  if (memory.state() === settings.memory) return;
+  settings.memory = memory.state();
+  save();
+  launcher?.changed();
+}
+
+// The weather is asked only while switched on, and not while the pet is stopped.
+const askWeather = (now) => weather.update({ enabled: settings.weather, city: settings.city, paused: asleep, now });
+
+// The mouse's things cheer it up.
+function care(what) {
+  memory.care(what, Date.now());
+  keepMemory();
+}
+
 // One step of the pet's life: ask the brain, apply the answer, come back when it says.
 // Waits while the pet is being dragged.
 function refresh() {
@@ -201,6 +254,7 @@ function refresh() {
     : { screens: areas.map(() => ({ full: false })), fg: { exe: '', screen: 0 }, windows: [], media: [] };
   const watching = detector.update(seen, now, files.games, settings.browserMedia);
   const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
+  fullScreens = full;
   const blockedScreens = new Set(full.flatMap((value, i) => (value ? [i] : [])));
   const crew = roster.update(tracker.active(now), tracker.helpers(now), settings.color, settings.projects, tracker.alive(now));
   if (crew.projects !== settings.projects) {
@@ -213,7 +267,20 @@ function refresh() {
   const wasPreview = preview;
   preview = keepPreview(preview, now, crew.state);
   const idle = activityAt(new Date(now), files.schedule, settings.birthday);
-  room = roomScene(idle, watching, preview?.scene, (name) => sizeOf(name).width);
+  const allFree = tracker.state(now) === 'idle'; // no other session works or asks either
+  let reaction = null;
+  if (settings.reactions) {
+    reactions.see({ now, exe: seen.fg.exe, idle: idleTime, watching: Boolean(watching) });
+    if (allFree) reaction = reactions.due(now);
+  }
+  family.see({ now, claude: crew.state, present });
+  askWeather(now);
+  // Its own work has scenes too; the others wait for every session to be free.
+  if (allFree || crew.state === 'work') {
+    // Something that has just happened goes before the rest of the occasional scenes.
+    const remembered = memory.due(now, { present, sky: weather.sky(now), working: crew.state === 'work' });
+    reaction = remembered?.news ? remembered : reaction ?? family.due(now) ?? remembered;
+  }
   const frame = brain.tick({
     now,
     claude: crew.state, // the pet's own session; the others have bugs of their own
@@ -229,12 +296,32 @@ function refresh() {
     cursor: win.isVisible() ? screen.getCursorScreenPoint() : null,
     hideOnFullscreen: settings.hideOnFullscreen,
     preview: preview?.scene,
+    reaction,
   });
+  if (frame.started) {
+    reactions.shown(frame.started, now);
+    family.shown(frame.started, now);
+    memory.shown(frame.started, now);
+  }
+  if (frame.done) {
+    reactions.done(frame.done);
+    family.done(frame.done, now);
+    memory.done(frame.done, now);
+  }
+  if (family.state() !== settings.family) {
+    settings.family = family.state();
+    save();
+  }
+  keepMemory();
+  // Also while a family scene plays, the desks make room for it.
+  room = roomScene(idle, watching, preview?.scene, (name) => sizeOf(name).width,
+    Object.hasOwn(FAMILY_SCENES, frame.scene) ? frame.scene : null);
 
   if (frame.hidden) preview = null;
   state.blocked = frame.hidden;
   if (preview !== wasPreview || wasAsking !== (petClaude === 'ask')) launcher?.statusChanged();
   spotNow = frame.hidden ? null : { x: frame.x, y: frame.y };
+  desksBy = frame.hidden ? null : frame.base ?? (frame.moving ? desksBy : null);
   if (frame.scene === 'flower' && !frame.hidden && !preview) { // only looking does not water it
     const grown = water(settings.flower, new Date(now));
     if (grown !== settings.flower) {
@@ -245,7 +332,7 @@ function refresh() {
   }
   const holidays = isFestive(new Date(now));
   const dressed = wearsScarf(new Date(now), settings.birthday);
-  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor) {
+  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor || (frame.note ?? null) !== note) {
     scene = frame.scene;
     flip = frame.flip;
     peek = frame.peek;
@@ -254,6 +341,7 @@ function refresh() {
     seated = frame.seated;
     sessionTag = crew.label;
     petColor = crew.color;
+    note = frame.note ?? null;
     send();
   }
   if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
@@ -262,7 +350,12 @@ function refresh() {
   // A game may be "always on top" too and cover the pet: climb back above it.
   if ((watching || full.some(Boolean)) && win.isVisible()) win.moveTop();
   // A moving pet leaves its helpers where they are until it arrives.
-  if (!frame.moving) helpers.update(crew);
+  // In the game the desks stay where its place is, and go on being updated.
+  if (desksBy ? now - desksAt >= DESKS_EVERY : !frame.moving) {
+    desksAt = now;
+    helpers.update({ ...crew, calm: settings.calm });
+  }
+  noticeMenu();
   // Come back at once when a video or game has been seen for long enough.
   const due = detector.due(now) ?? Infinity;
   const wait = Math.min(due, win.isVisible() ? frame.wait : 1000, preview ? preview.until - now : Infinity);
@@ -278,6 +371,8 @@ async function listen() {
       token,
       onEvent: (event) => {
         tracker.apply(event, Date.now());
+        memory.event(event, Date.now());
+        keepMemory();
         hearClaude();
         refresh();
       },
@@ -301,7 +396,7 @@ function updateVisibility() {
   if (show === win.isVisible()) return;
   if (show) win.showInactive(); // never take the focus
   else {
-    setDragging(false); // a hidden window gets no pointerup
+    setDragging(false, false); // a hidden window gets no pointerup
     win.hide();
   }
   helpers?.update(); // they hide and come back with the pet
@@ -328,11 +423,15 @@ function applyPause() {
   asleep = pause;
   if (pause) {
     preview = null;
+    brain.forget();
+    desksBy = null;
+    noticeMenu();
     clearTimeout(nextTimer);
     clearInterval(cursorTimer);
     watcher?.stop();
     watcher = null;
     report = null;
+    askWeather(Date.now()); // a lookup on its way goes no further
     updateVisibility();
   } else {
     startWatcher();
@@ -366,7 +465,7 @@ function checkFaceit() {
   });
 }
 
-const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'autostart'];
+const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'reactions', 'weather', 'autostart'];
 
 // One change from the tray or the settings window. Values are checked here.
 function change(key, value) {
@@ -377,6 +476,8 @@ function change(key, value) {
   else if (key === 'project') settings.projects = editProject(settings.projects, value);
   else if (key === 'browserMedia' && BROWSER_MEDIA.includes(value)) settings.browserMedia = value;
   else if (key === 'name' && typeof value === 'string') settings.name = cleanName(value);
+  else if (key === 'city' && typeof value === 'string') settings.city = cleanName(value, CITY_MAX);
+  else if (key === 'wear' && (value === '' || itemOpen(value, memory.state().xp))) settings.wear = value;
   else if (key === 'birthday' && typeof value === 'string') {
     const birthday = cleanBirthday(value);
     if (birthday === null) throw new Error('День народження вкажіть як ДД.ММ, наприклад 01.01.');
@@ -385,11 +486,12 @@ function change(key, value) {
   else throw new Error(`unknown setting ${String(key).slice(0, 40)}`);
   if (key !== 'autostart') save();
   if (key === 'faceit') checkFaceit();
+  if (key === 'weather' || key === 'city') askWeather(Date.now()); // also while the pet is stopped
   if (key === 'color') {
     petColor = null; // worked out again by the refresh below
     tray.setImage(trayIcon(settings.color));
   }
-  if (key === 'color' || key === 'name') send();
+  if (key === 'color' || key === 'name' || key === 'wear') send();
   buildMenu();
   refresh();
 }
@@ -405,7 +507,37 @@ const status = () => ({
   claude: tracker.state(Date.now()),
   preview: preview?.scene ?? null,
   asking: petClaude === 'ask',
+  playing: brain.playing(),
 });
+
+const cannot = (what) => (asleep || state.blocked ? 'hidden' : brain.cannot(what, Date.now()));
+// A menu item is not greyed out for what passes in a moment.
+const offered = (what) => [null, 'busy'].includes(cannot(what));
+const menuState = () => [brain.playing(), offered('feed'), offered('play')].join();
+
+// The tray and the settings window follow what can be done with the mouse's things.
+function noticeMenu() {
+  if (menuState() === menuShows) return;
+  buildMenu();
+  launcher?.statusChanged();
+}
+
+function stopGame() {
+  brain.stopPlay(Date.now(), workAreas(), BASE);
+  refresh();
+}
+
+// Feeding and the game, from the tray and the settings window. Throws why it cannot.
+function mouse(what) {
+  if (what === 'stop') return stopGame();
+  const why = cannot(what);
+  if (why) throw new Error(WHY[why]);
+  preview = null;
+  brain[what](Date.now());
+  care(what);
+  refresh();
+  launcher?.statusChanged(); // the animation shown until now is over
+}
 
 // Shows one animation for a while; null stops it.
 function playPreview(scene) {
@@ -415,6 +547,7 @@ function playPreview(scene) {
     if (asleep || state.blocked) throw new Error('Жучок зараз схований, тому показати анімацію не може.');
     if (petClaude === 'ask') throw new Error('Claude чекає на вас: анімацію можна буде показати після відповіді.');
     preview = { scene, until: Date.now() + PREVIEW_MS };
+    brain.forget();
   }
   refresh();
 }
@@ -440,26 +573,44 @@ function startWatcher() {
   }
 }
 
-function setDragging(on) {
+// released: the user let go of the button. Not so when the pet is hidden mid-drag.
+function setDragging(on, released = true) {
   clearInterval(dragTimer);
   if (on) {
+    if (brain.quiet(Date.now())) return; // a late click of the game must not move it or its score
+    // In the game a press is a catch: a running pet is not dragged.
+    if (brain.playing()) {
+      if (brain.caught(Date.now())) refresh();
+      return;
+    }
     clearTimeout(nextTimer); // the user wins over whatever the pet was doing
     const cursor = screen.getCursorScreenPoint();
     dragFrom = { cursor, spot: spotNow ?? homeSpot() };
     const { x, y } = petBounds();
     const offset = { x: cursor.x - x, y: cursor.y - y };
+    dragTrail = [];
     dragTimer = setInterval(() => {
       const p = screen.getCursorScreenPoint();
+      dragTrail = [...dragTrail.slice(-20), { t: performance.now(), x: p.x, y: p.y }];
       place({ x: p.x - offset.x, y: p.y - offset.y });
     }, 14); // one clock tick, as when it walks
   } else if (dragTimer) {
     dragTimer = null;
-    const home = dragHome(dragFrom.spot, dragFrom.cursor, screen.getCursorScreenPoint(), BASE, workAreas());
+    const cursor = screen.getCursorScreenPoint();
+    const home = dragHome(dragFrom.spot, dragFrom.cursor, cursor, BASE, workAreas());
     if (home) {
-      Object.assign(settings, home);
+      const thrown = released && !settings.calm && petClaude !== 'ask'
+        && flick([...dragTrail, { t: performance.now(), x: cursor.x, y: cursor.y }]);
+      const flight = thrown && toss(home, thrown, { areas: workAreas(), size: BASE, full: fullScreens });
+      if (flight) {
+        Object.assign(settings, flight.end); // where it comes to rest is its home now
+        brain.thrown(flight, Date.now());
+      } else {
+        Object.assign(settings, home);
+        brain.drop(home, Date.now());
+      }
       save();
-      brain.drop(home, Date.now());
-    }
+    } else if (released && brain.click(Date.now())) care('stroke');
     refresh();
   }
 }
@@ -471,6 +622,13 @@ function sendCursor() {
   const cursor = screen.getCursorScreenPoint();
   const { x, y } = win.getContentBounds();
   win.webContents.send('cursor', { x: cursor.x - x, y: cursor.y - y });
+  const over = !dragTimer && spotNow !== null
+    && Math.abs(cursor.x - spotNow.x - offCentre() - BASE.width / 2) <= BASE.width / 2 + STROKE_MARGIN
+    && Math.abs(cursor.y - spotNow.y - BASE.height / 2) <= BASE.height / 2 + STROKE_MARGIN;
+  if (stroke(Date.now(), cursor, over) && brain.stroke(Date.now())) {
+    care('stroke');
+    refresh();
+  }
   // Wake the brain as soon as the cursor comes near, instead of at its next slow step.
   const near = spotNow !== null && isNear(cursor, spotNow, BASE);
   const arrived = near && !cursorNear;
@@ -537,8 +695,12 @@ const linuxNotice = () => ({
 
 function buildMenu() {
   const toggle = (label, key) => ({ label, type: 'checkbox', checked: settings[key], click: (item) => change(key, item.checked) });
+  menuShows = menuState();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Налаштування', click: () => launcher.open() },
+    { label: 'Погодувати', enabled: offered('feed'), click: () => fromTray('feed') },
+    brain.playing() ? { label: 'Зупинити гру', click: () => fromTray('stop') }
+      : { label: 'Гра «Спіймай»', enabled: offered('play'), click: () => fromTray('play') },
     { label: 'Показати / сховати', click: () => setStopped(!state.manualHidden) },
     toggle('Ховати на повному екрані', 'hideOnFullscreen'),
     toggle('Спокійний режим', 'calm'),
@@ -546,6 +708,15 @@ function buildMenu() {
     { type: 'separator' },
     { label: 'Вийти', click: () => app.quit() },
   ]));
+}
+
+// A menu has nowhere to say why not: it is only noted.
+function fromTray(what) {
+  try {
+    mouse(what);
+  } catch (err) {
+    logError(`tray: ${err.message}`);
+  }
 }
 
 function createTray() {
@@ -569,7 +740,8 @@ if (x11Args) {
     if (argv.includes('--launcher')) app.whenReady().then(() => launcher?.open());
   });
   app.whenReady().then(() => {
-    // The app is local only: refuse every network request and permission.
+    // The pages are local only: refuse their every network request and permission. The main process
+    // itself goes out only for the updates the user asks for and, when switched on, the weather.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       callback({ cancel: !/^(file|devtools):/.test(details.url) });
     });
@@ -577,13 +749,26 @@ if (x11Args) {
 
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
     settings = loadSettings(settingsFile);
+    family = createFamily({ state: settings.family });
+    memory = createMemory({ state: settings.memory });
+    weather = createWeather({
+      onChange: () => {
+        launcher?.changed();
+        refresh();
+      },
+    });
     scheduleFile = path.join(app.getPath('userData'), 'schedule.json');
     gamesFile = path.join(app.getPath('userData'), 'games.json');
 
     const fromPet = (e) => e.sender === win.webContents;
     ipcMain.on('click-through', (e, on) => fromPet(e) && clickThrough && win.setIgnoreMouseEvents(Boolean(on)));
     ipcMain.on('dragging', (e, on) => fromPet(e) && setDragging(Boolean(on)));
-    ipcMain.on('open-animations', (e) => fromPet(e) && launcher?.open('anim'));
+    ipcMain.on('battery', (e, level, charging) => fromPet(e) && reactions.battery({ level, charging }, Date.now()));
+    ipcMain.on('open-animations', (e) => {
+      if (!fromPet(e)) return;
+      if (brain.playing()) stopGame(); // the right button also ends the game
+      launcher?.open('anim');
+    });
 
     screen.prefer?.(settings);
     createWindow();
@@ -597,7 +782,9 @@ if (x11Args) {
         // During a feast or a wide preview the desks are laid out around that scene, whatever is shown
         // meanwhile. Any other preview, wider or lower than usual, must not move them.
         getBounds: () => {
-          if (spotNow && WIDE_SCENES.has(room)) return sceneBounds(spotNow, BASE, sizeOf(room), workAreas());
+          const spot = desksBy ?? spotNow;
+          if (spot && WIDE_SCENES.has(room)) return sceneBounds(spot, BASE, sizeOf(room), workAreas());
+          if (desksBy) return { ...desksBy, ...BASE };
           return preview && spotNow ? { ...spotNow, ...BASE } : petBounds();
         },
       }),
@@ -605,7 +792,11 @@ if (x11Args) {
       // Beside a wide holiday scene the other desks stand further out. A wide preview moves them out too.
       gap: () => sizeOf(room).width / 2,
       // Which side the manager takes follows the feast, not the scene: a question must not move the desks.
-      offCentre: () => (PET_RIGHT[AT_WORK[room] ?? room] ?? 0) * CELL,
+      offCentre: () => {
+        const spot = { ...(desksBy ?? spotNow ?? homeSpot()), ...BASE };
+        const side = feastMirrored(spot, screen.getDisplayMatching(spot).workArea) ? -1 : 1;
+        return (PET_RIGHT[AT_WORK[room] ?? room] ?? 0) * CELL * side;
+      },
       onError: logError,
     });
     createTray();
@@ -615,9 +806,12 @@ if (x11Args) {
       schedule: () => loadSchedule(scheduleFile),
       status,
       change,
+      memory: () => memory.summary(Date.now()),
+      weather: () => weather.status(),
       setSchedule,
       setStopped,
       playPreview,
+      mouse,
       logError,
       linuxNotice,
       recoverPet,

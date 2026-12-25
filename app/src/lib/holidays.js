@@ -5,13 +5,20 @@ const HOLIDAY_SCENES = new Set(['feast', 'birthday', 'gift', 'fireworks']);
 // What a feast becomes while Claude works.
 const AT_WORK = { feast: 'feastwork', birthday: 'birthdaywork' };
 // Scenes much wider than a desk: the bugs of other sessions have to make room for them.
-const WIDE_SCENES = new Set([...HOLIDAY_SCENES, ...Object.values(AT_WORK), 'tree', 'photo']);
+const WIDE_SCENES = new Set([...HOLIDAY_SCENES, ...Object.values(AT_WORK), 'tree', 'photo',
+  'officeTea', 'officePhone', 'officeChat', 'officeScold', 'officeFolders',
+  'snowman', 'spring', 'beach', 'leaves', 'homecoming', 'pester', 'guest', 'room', 'friends', 'relatives']);
+
+// At work during a feast the pet sits on the side of the screen's middle, the family on the side of
+// the near edge: the manager then has room to stand by the pet, not by the table. pet: its home box.
+const feastMirrored = (pet, area) => pet.x + pet.width / 2 >= area.x + area.width / 2;
 
 // Which scene's width the other bugs' desks leave free: the widest of the desk, the holiday scene
-// that is on (unless a video or game has taken its place) and a previewed one. It does not follow
-// what is shown at the moment, so a question or a celebration does not move the desks.
-function roomScene(idle, watching, preview, widthOf) {
-  return [watching ? null : idle, preview].filter((scene) => WIDE_SCENES.has(scene))
+// that is on (unless a video or game has taken its place), a previewed one and an occasional one
+// being played. It does not otherwise follow what is shown at the moment, so a question or a
+// celebration does not move the desks.
+function roomScene(idle, watching, preview, widthOf, occasional) {
+  return [watching ? null : idle, preview, occasional].filter((scene) => WIDE_SCENES.has(scene))
     .reduce((widest, scene) => (widthOf(scene) > widthOf(widest) ? scene : widest), 'work');
 }
 
@@ -64,4 +71,4 @@ function holidayAt(date, birthday, asleep) {
   return null;
 }
 
-module.exports = { HOLIDAY_SCENES, AT_WORK, WIDE_SCENES, roomScene, cleanBirthday, isBirthday, wearsScarf, isTreeSeason, holidayAt };
+module.exports = { HOLIDAY_SCENES, AT_WORK, WIDE_SCENES, roomScene, feastMirrored, cleanBirthday, isBirthday, wearsScarf, isTreeSeason, holidayAt };

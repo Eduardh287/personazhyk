@@ -38,10 +38,12 @@ function sceneBounds(home, base, size, workAreas) {
   return { ...clampPosition(pos, size, workAreas), ...size };
 }
 
+const CLICK_SLOP = 4; // px: a hand is not quite still while it clicks
+
 // The home after a drag: the pet's spot moved as far as the cursor went. Not read off the window,
-// which the edge of the screen may have pushed inwards. null: a click, the cursor did not move.
+// which the edge of the screen may have pushed inwards. null: a click, the cursor hardly moved.
 function dragHome(spot, from, to, base, workAreas) {
-  if (from.x === to.x && from.y === to.y) return null;
+  if (Math.hypot(to.x - from.x, to.y - from.y) <= CLICK_SLOP) return null;
   return clampPosition({ x: spot.x + to.x - from.x, y: spot.y + to.y - from.y }, base, workAreas);
 }
 

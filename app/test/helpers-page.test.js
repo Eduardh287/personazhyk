@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const SCRIPTS = ['pet.js', 'lib/helpers.js', 'lib/manager.js', 'lib/symbols.js', 'helpers.js'];
+const SCRIPTS = ['pet.js', 'lib/helpers.js', 'lib/manager.js', 'lib/office.js', 'lib/symbols.js', 'helpers.js'];
 const ORANGE = '#E8890C';
 
 function openPage(dpr) {
@@ -44,7 +44,7 @@ function openPage(dpr) {
 test('a «?» is painted over every name, and the symbol has no seams', () => {
   const desk = { id: 'b', project: 'p', color: 'orange', label: 'гілка 1', asking: true, askedAt: 0, seat: 0, entered: 0, left: null, walk: 800 };
   const message = {
-    crew: [], desks: [desk], seats: [], deskSeats: [300], badge: 0, extra: 0, from: 700, origin: 0, pet: 420, petHalf: 36,
+    crew: [], desks: [desk], seats: [], deskSeats: [300], deskWidth: 104, badge: 0, extra: 0, from: 700, origin: 0, pet: 420, petHalf: 36,
     petSpot: 450, petFlip: true, width: 700, own: null,
     managers: [{ key: 'p', color: 'teal', name: 'Садівнича книга про троянди', symbol: 'star' }],
   };
@@ -68,4 +68,25 @@ test('a «?» is painted over every name, and the symbol has no seams', () => {
   const row = cells.filter((c) => c[1] === cells.find((o) => o[1] > y + 1 && o[0] === x)[1]); // the full row of the star
   assert.strictEqual(row.length, 7);
   for (let i = 1; i < row.length; i++) assert.strictEqual(row[i][0], row[i - 1][0] + row[i - 1][2]);
+});
+
+test('names are painted over every bug and bubble, and a manager keeps clear of the worker', () => {
+  const desk = { id: 'b', project: 'p', color: 'orange', label: 'гілка 1', asking: false, seat: 0, entered: 0, left: null, walk: 800 };
+  const message = {
+    crew: [], desks: [desk], seats: [], deskSeats: [300], deskWidth: 104, badge: 450, extra: 2, from: 700, origin: 0, pet: 620, petHalf: 36,
+    petSpot: 500, petFlip: true, width: 700, own: null, calm: true,
+    managers: [{ key: 'p', color: 'teal', name: 'Сад', symbol: 'star' }],
+  };
+  const page = openPage(1);
+  let frame;
+  for (let at = 1000; at <= 20000; at += 100) {
+    frame = page.show(message, at);
+    const label = frame.findIndex((op) => op.pill);
+    // After the first pill there are only pills, texts and the cells of the symbols.
+    assert.ok(label > 0 && frame.slice(label).every((op) => op.pill || op.text || op.rect[2] < 3), `at ${at}`);
+  }
+  // At the desk: its jacket ends before the worker's body begins, in the desk scene.
+  const jacket = frame.filter((op) => op.color === '#23315E' && op.rect?.[2] === 14 * 3); // not the "!" of a bubble
+  const worker = Math.min(...frame.filter((op) => op.color === '#EC8B3C').map((op) => op.rect[0]));
+  assert.ok(Math.max(...jacket.map((op) => op.rect[0] + op.rect[2])) <= worker, 'too close');
 });

@@ -17,7 +17,7 @@ function drawPets() {
     canvas.width = grid.w * scale;
     canvas.height = grid.h * scale;
     const ctx = canvas.getContext('2d');
-    const frame = { color: state.settings.color, festive: state.festive, tick, dy: Math.floor(tick / 3) % 2 ? -0.5 : 0, blink: tick % 12 === 11 };
+    const frame = { color: state.settings.color, wear: state.settings.wear, festive: state.festive, tick, dy: Math.floor(tick / 3) % 2 ? -0.5 : 0, blink: tick % 12 === 11 };
     for (const [x, y, w, h, color] of petRects(frame)) {
       ctx.fillStyle = color;
       ctx.fillRect((x - grid.x) * scale, (y - grid.y) * scale, w * scale, h * scale);
@@ -127,6 +127,38 @@ function renderProjects(projects) {
   }
 }
 
+const MOODS = { glad: 'радісний', ordinary: 'звичайний', sad: 'сумний' };
+let paintedItems = '';
+
+function renderMemory({ level, xp, next, tasks, passed, failed, mood, items }) {
+  $('level').textContent = `Рівень ${level}. Задач виконано: ${xp}${next === null ? '' : `, до наступного рівня ще ${next - xp}`}.`;
+  $('mood').textContent = `Настрій: ${MOODS[mood]}. Сьогодні задач: ${tasks}, тести пройшли ${passed}, впали ${failed}.`;
+  const { wear } = state.settings;
+  const look = JSON.stringify([wear, items.map((item) => item.open)]);
+  if (look === paintedItems) return; // rebuilding would take the focus
+  paintedItems = look;
+  $('items').replaceChildren(...[{ id: '', title: 'Нічого', open: true }, ...items].map((item) => element('button', {
+    textContent: item.open ? item.title : `${item.title} (з рівня ${item.level})`,
+    disabled: !item.open,
+    ariaPressed: String(item.id === wear),
+    onclick: async () => {
+      await call(host.set('wear', item.id));
+      const fresh = await call(host.get());
+      if (fresh) render(fresh);
+    },
+  })));
+}
+
+function weatherText({ problem, place, temperature }) {
+  const { weather, city } = state.settings;
+  if (!weather) return '';
+  if (!city) return 'Впишіть місто.';
+  if (state.pet === 'stopped' || state.pet === 'faceit') return 'На паузі: поки жучок зупинений, погода не запитується.';
+  if (problem === 'notfound') return 'Такого міста служба не знайшла.';
+  if (problem === 'offline') return 'Немає відповіді від служби: спробую пізніше.';
+  return temperature === null ? 'Чекаю на відповідь…' : `${place}: ${temperature} °C.`;
+}
+
 function element(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -170,6 +202,9 @@ function renderAnimations() {
     button.ariaPressed = String(scene === state.preview);
   }
   $('anim-stop').disabled = !state.preview;
+  $('feed').disabled = hidden || state.asking || state.playing;
+  $('play').textContent = state.playing ? 'Зупинити гру' : 'Гра «Спіймай»';
+  $('play').disabled = !state.playing && (hidden || state.asking || state.settings.calm);
   $('anim-hint').textContent = hidden ? 'Жучок зараз схований, тому показати анімацію не може.'
     : state.asking ? 'Claude чекає на вас: анімацію можна буде показати після відповіді.'
     : `Натисніть на сценку: жучок покаже її ${PREVIEW_MS / 1000} секунд і повернеться до своїх справ. Запитання Claude в сесії цього жучка перериває показ.`;
@@ -242,6 +277,9 @@ function render(next) {
   for (const button of all('#browser button')) button.ariaPressed = String(button.dataset.browser === settings.browserMedia);
   if (document.activeElement !== $('name')) $('name').value = settings.name;
   if (document.activeElement !== $('birthday')) $('birthday').value = settings.birthday;
+  if (document.activeElement !== $('city')) $('city').value = settings.city;
+  $('weather-status').textContent = weatherText(state.weather);
+  renderMemory(state.memory);
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
   $('faceit-hint').textContent = state.platform && state.platform !== 'win32' ? 'Клієнт FACEIT є лише для Windows, тому тут ця галочка нічого не робить.'
     : `Поки запущено ${state.faceitProcesses.join(', ')}, жучок схований і не стежить за вікнами та курсором. Якщо FACEIT лишається в треї після закриття, вийдіть із нього повністю.`;
@@ -272,9 +310,11 @@ for (const button of all('nav button')) button.addEventListener('click', () => s
 host.onTab(showTab);
 showTab(location.hash.slice(1));
 $('anim-stop').addEventListener('click', () => call(host.preview(null)));
+$('feed').addEventListener('click', () => call(host.action('feed')));
+$('play').addEventListener('click', () => call(host.action(state.playing ? 'stopPlay' : 'play')));
 
 $('toggle').addEventListener('click', () => call(host.action(state.pet === 'stopped' ? 'show' : 'stop')));
-for (const id of ['shortcut', 'quit', 'recover', 'connect', 'disconnect', 'restart']) {
+for (const id of ['shortcut', 'quit', 'recover', 'connect', 'disconnect', 'restart', 'openMeteo', 'ccBy']) {
   $(id).addEventListener('click', () => call(host.action(id)));
 }
 for (const button of all('#colors button')) button.addEventListener('click', () => call(host.set('color', button.dataset.color)));
@@ -288,6 +328,12 @@ $('birthday').addEventListener('change', async () => {
   say('');
   await call(host.set('birthday', $('birthday').value));
   $('birthday').blur(); // show what is stored
+  call(host.get()).then((fresh) => fresh && render(fresh));
+});
+$('city').addEventListener('change', async () => {
+  say('');
+  await call(host.set('city', $('city').value));
+  $('city').blur(); // show what is stored
   call(host.get()).then((fresh) => fresh && render(fresh));
 });
 for (const box of all('input[data-key]')) box.addEventListener('change', () => call(host.set(box.dataset.key, box.checked)));

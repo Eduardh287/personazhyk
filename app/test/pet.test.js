@@ -136,3 +136,69 @@ test('water, smoke, stars and a flying plane never catch the mouse', () => {
   assert.ok(!hitTest(30, 3, { scene: 'plane', tick: 20 }));
   for (const scene of DAY_SCENES) assert.ok(hitTest(9, scene === 'meditate' ? 3 : 4, { scene }), scene);
 });
+
+test('every reaction has its own picture, and the bug in it catches the mouse', () => {
+  const scenes = ['coding', 'call', 'writing', 'design', 'telegram', 'lowbattery', 'charging', 'breather'];
+  assert.strictEqual(new Set(scenes.map((scene) => JSON.stringify(petRects({ scene })))).size, scenes.length);
+  for (const scene of scenes) {
+    for (let tick = 0; tick < 24; tick++) assert.ok(hitTest(9, 2, { scene, tick }), `${scene} ${tick}`);
+  }
+  assert.ok(!hitTest(8, -8, { scene: 'lowbattery' })); // the battery over its head
+});
+
+test('the lines of code in the editor scene are indented differently', () => {
+  const starts = petRects({ scene: 'coding' }).filter(([, , , h]) => h === 0.7).map(([x]) => x);
+  assert.strictEqual(new Set(starts).size, 3);
+});
+
+test('hearts, stars and crumbs of the mouse scenes never catch the mouse, the bug does', () => {
+  for (const scene of ['happy', 'poke', 'giggle', 'eat', 'full', 'fly', 'dizzy', 'dart', 'caught']) {
+    for (let tick = 0; tick < 24; tick++) assert.ok(hitTest(9, scene === 'giggle' ? 2.5 : 6, { scene, tick }), `${scene} ${tick}`);
+  }
+  for (const [scene, tick] of [['happy', 2], ['poke', 0], ['giggle', 1], ['dizzy', 0], ['dart', 0], ['caught', 1]]) {
+    assert.ok(petRects({ scene, tick, solid: true }).length < petRects({ scene, tick }).length, scene);
+  }
+});
+
+test('the room gets one thing at a time, all inside its grid', () => {
+  const { THINGS } = require('../src/pet');
+  const grid = GRIDS.room;
+  const count = (things) => petRects({ scene: 'room', things }).length;
+  for (let things = 1; things <= THINGS; things++) {
+    assert.ok(count(things) > count(things - 1), String(things));
+    for (const [x, y, w, h] of petRects({ scene: 'room', things })) {
+      assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= 14, `${things}: ${[x, y, w, h]}`);
+    }
+  }
+});
+
+test('granny and the puppy come to a pet that goes on working at its desk', () => {
+  const work = (tick) => petRects({ scene: 'work', tick }).map(String);
+  for (const scene of ['pies', 'slippers']) {
+    assert.deepStrictEqual(GRIDS[scene], GRIDS.work, scene);
+    for (const tick of [0, 3, 12, 30]) {
+      const shown = petRects({ scene, tick }).map(String);
+      assert.ok(work(tick).every((rect) => shown.includes(rect)), `${scene} ${tick}`);
+    }
+  }
+});
+
+test('every thing stays on the pet inside every grid, and never catches the mouse', () => {
+  const { ITEMS } = require('../src/lib/memory');
+  for (const { id } of ITEMS) {
+    assert.ok(petRects({ wear: id }).length > petRects().length, id);
+    for (const [scene, grid] of Object.entries(GRIDS)) {
+      for (let tick = 0; tick < 24; tick += 1) {
+        for (const [x, y, w, h] of petRects({ scene, tick, wear: id, flip: tick % 2 === 0 })) {
+          assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= grid.y + grid.h, `${id} ${scene} ${tick}`);
+        }
+      }
+    }
+  }
+  assert.deepStrictEqual(petRects({ wear: 'nonsense' }), petRects());
+  assert.ok(!hitTest(8.8, -1.7, { wear: 'crown' }));
+  // the santa hat takes the head, and the family wears nothing of the pet's
+  assert.deepStrictEqual(petRects({ wear: 'cap', festive: true }), petRects({ festive: true }));
+  const added = (scene) => petRects({ scene, wear: 'cap' }).length - petRects({ scene }).length;
+  assert.strictEqual(added('feast'), added('stand'));
+});

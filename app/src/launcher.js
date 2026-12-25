@@ -14,9 +14,15 @@ const { icoFromPng, shortcutSpec } = require('./lib/shortcut');
 const { MESSAGES, createUpdater, unfinished } = require('./lib/update');
 const { trayIcon } = require('./tray-icon');
 
+// The only addresses the window opens, in the system browser. The page names one, never gives it.
+const LINKS = {
+  openMeteo: 'https://open-meteo.com/',
+  ccBy: 'https://creativecommons.org/licenses/by/4.0/',
+};
+
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
 
-function createLauncher({ appDir, settings, schedule, status, change, setSchedule, setStopped, playPreview, logError, about, linuxNotice, recoverPet }) {
+function createLauncher({ appDir, settings, schedule, status, change, memory, weather, setSchedule, setStopped, playPreview, mouse, logError, about, linuxNotice, recoverPet }) {
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
@@ -38,15 +44,17 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
   const pending = () => (unfinished(appDir) ? { finishOnRestart: true } : installed);
 
   function snapshot() {
-    const { color, name, birthday, projects, browserMedia, sound, faceit, calm, hideOnFullscreen, faceitProcesses } = settings();
+    const { color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, faceitProcesses, wear, city, weather: ask } = settings();
     return {
       ...status(),
       platform: process.platform,
       settings: {
-        color, name, birthday, projects, browserMedia, sound, faceit, calm, hideOnFullscreen,
+        color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, wear, city, weather: ask,
         autostart: readAutostart(app, process.execPath, appDir),
       },
       faceitProcesses,
+      memory: memory(),
+      weather: weather(),
       festive: isFestive(new Date()),
       schedule: schedule(),
       hooks: claude(),
@@ -78,9 +86,14 @@ function createLauncher({ appDir, settings, schedule, status, change, setSchedul
     + 'файл буде переформатовано.';
 
   const ACTIONS = {
+    openMeteo: () => shell.openExternal(LINKS.openMeteo),
+    ccBy: () => shell.openExternal(LINKS.ccBy),
     stop: () => setStopped(true),
     show: () => setStopped(false),
     quit: () => app.quit(),
+    feed: () => mouse('feed'),
+    play: () => mouse('play'),
+    stopPlay: () => mouse('stop'),
     recover() {
       if (process.platform !== 'linux') throw new Error('unknown action');
       recoverPet();

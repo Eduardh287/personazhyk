@@ -156,4 +156,4 @@ function loadGames(file) {
   }
 }
 
-module.exports = { START, GRACE, isGame, isBrowser, videoApps, musicPlaying, createWatcher, loadGames };
+module.exports = { START, GRACE, exeName, isGame, isBrowser, videoApps, musicPlaying, createWatcher, loadGames };

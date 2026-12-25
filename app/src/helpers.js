@@ -1,18 +1,23 @@
 const { GRIDS, PALETTES, cellScale, petRects, recolor, question } = window.Pet;
-const { SEAT, DESK, BADGE, progress, gone, bubbleRects, ballAt } = window.Crew;
-const { LABEL, stepManagers, wrapName, spreadLabels } = window.Manager;
+const { SEAT, BADGE, BOSS, deskSpot, helperSpot, officeRoom, progress, gone, bubbleRects, ballAt } = window.Crew;
+const { LABEL, wrapName, spreadLabels } = window.Manager;
+const { stepOffice } = window.Office;
 const { symbolCells } = window.Symbols;
 
 const NAME_LINE = 11; // CSS px: each further line of the name over a manager
 const NAME_FONT = 10;
 const ICON = 10; // CSS px: the symbol and the space after it
+const DESK_LABEL = 78; // CSS px: the widest the label over another session's desk gets
+const BOSS_GREY = '#62605B';
+const TALK = ['dots', 'cup', 'heart', 'note', 'idea']; // what two managers talk about
+const TALK_MS = 1400; // one of them, then the other
 const HELPER_CELL = 2; // smaller than the pet and the other sessions' bugs
 const BUSY_MS = 14; // while somebody walks: every screen frame, but no more than about 60 a second
 const RESTING_MS = 100;
 const canvas = document.getElementById('crew');
 const ctx = canvas.getContext('2d');
-let message = { crew: [], desks: [], seats: [], deskSeats: [], badge: 0, extra: 0, from: 0, origin: 0, managers: [], own: null };
-let managers = new Map(); // project key -> its manager
+let message = { crew: [], desks: [], seats: [], deskSeats: [], deskWidth: 0, badge: 0, extra: 0, from: 0, origin: 0, managers: [], own: null };
+let office = null; // the managers and the director, as stepOffice returned them
 const places = new Map(); // key -> screen x as drawn, so that a changed layout slides instead of jumping
 let painted = '';
 let timer = null;
@@ -52,7 +57,7 @@ function addLabel(ops, text, centre, top) {
 
 const nameFont = () => `600 ${px(NAME_FONT)}px "Segoe UI", sans-serif`;
 
-// The names over the managers: the project's symbol and name on a light pill. Those of standing
+// The names over the managers: the project's symbol and name (the director's title) on a light pill. Those of standing
 // managers make room for one another, for the pet's desk and for the «?» of a waiting one.
 function addNames(ops, list, bottom, questions) {
   ctx.font = nameFont();
@@ -60,11 +65,12 @@ function addNames(ops, list, bottom, questions) {
   const room = px(LABEL - 8);
   const scale = cellScale(dpr(), 3);
   const names = list.map((m) => {
-    const lines = wrapName(m.team.name, measure, room - px(ICON), room);
-    const widths = lines.map((line, i) => measure(line) + (i ? 0 : px(ICON)));
+    const icon = m.team.symbol ? px(ICON) : 0;
+    const lines = wrapName(m.team.name, measure, room - icon, room);
+    const widths = lines.map((line, i) => measure(line) + (i ? 0 : icon));
     // The middle of the bug is as far right of its position as that of a desk scene.
     const centre = px(m.x - message.origin) + (9 - GRIDS.work.x) * scale;
-    return { m, lines, widths, centre, width: Math.min(px(LABEL), Math.ceil(Math.max(...widths)) + px(8)) };
+    return { m, icon, lines, widths, centre, width: Math.min(px(LABEL), Math.ceil(Math.max(...widths)) + px(8)) };
   });
   const standing = names.filter((n) => !n.m.moving);
   for (const n of standing) {
@@ -83,18 +89,18 @@ function addNames(ops, list, bottom, questions) {
   }
   // Walking ones too are never cut off by the edge of the window.
   for (const n of names) n.centre = Math.max(n.width / 2, Math.min(n.centre, px(message.width) - n.width / 2));
-  for (const { m, lines, widths, centre, width } of names) {
+  for (const { m, icon, lines, widths, centre, width } of names) {
     const height = px(13) + (lines.length - 1) * px(NAME_LINE);
     // Just above the antennae, never above the top of the screen.
     const top = Math.max(px(message.roof ?? 0), bottom - Math.round(16.5 * scale) - height);
     ops.push({ pill: [Math.round(centre - width / 2), top, width, height] });
-    const ink = (PALETTES[m.team.color] ?? PALETTES.purple).dark;
+    const ink = m.team.symbol ? (PALETTES[m.team.color] ?? PALETTES.purple).dark : BOSS_GREY;
     lines.forEach((line, i) => {
       const x = Math.round(centre - Math.min(widths[i], width - px(6)) / 2);
       const y = top + px(7) + i * px(NAME_LINE);
-      const indent = i ? 0 : px(ICON);
+      const indent = i ? 0 : icon;
       // Both edges of a cell are rounded, so the symbol has no seams at any scaling.
-      if (i === 0) {
+      if (i === 0 && icon) {
         for (const [cx, cy] of symbolCells(m.team.symbol)) ops.push([x + px(cx), y - px(4) + px(cy), px(cx + 1) - px(cx), px(cy + 1) - px(cy), ink]);
       }
       ops.push({ text: line, x: x + indent, y, max: width - px(6) - indent });
@@ -110,9 +116,10 @@ function build(now) {
   const tick = Math.floor(t);
   let busy = false;
   const spots = []; // where the managers can stand
+  const labels = []; // painted after all the bugs and bubbles: nothing may cover a name
   const questions = []; // the «?» of the waiting desks, painted last: nothing may hide it
-  const { own } = message;
-  if (own) spots.push({ key: own.id, project: own.project, x: message.petSpot, ready: true, quiet: own.asking, flip: message.petFlip });
+  const { own, deskWidth } = message;
+  if (own) spots.push({ key: own.id, project: own.project, x: message.petSpot, at: message.pet, ready: true, quiet: own.asking, flip: message.petFlip });
 
   for (const desk of message.desks) {
     if (gone(desk, now)) continue;
@@ -121,9 +128,9 @@ function build(now) {
     const x = px(message.from + (seat - message.from) * done);
     const seated = done === 1 && desk.left === null;
     // The pet's new session may still have its old bug walking away.
-    if (desk.id !== own?.id) spots.push({ key: desk.id, project: desk.project, x: seat - 26, ready: seated, quiet: desk.asking });
+    if (desk.id !== own?.id) spots.push({ key: desk.id, project: desk.project, ...deskSpot(seat, deskWidth), ready: seated, quiet: desk.asking });
     const full = cellScale(dpr(), 3);
-    const inset = x + Math.round((px(DESK.width) - GRIDS.work.w * full) / 2);
+    const inset = x + Math.round((px(deskWidth) - GRIDS.work.w * full) / 2);
     if (seated) {
       // Waiting: it turns round in two steps and holds up its question.
       const turn = desk.asking ? Math.min(2, Math.floor((now - desk.askedAt) / 250)) : 0;
@@ -131,11 +138,11 @@ function build(now) {
       if (turn === 2) questions.push({ left: inset, t: t + desk.seat * 3 });
     } else {
       busy = true;
-      addScene(ops, walking(tick, desk.color), x + Math.round((px(DESK.width) - GRIDS.stand.w * full) / 2), bottom, 3);
+      addScene(ops, walking(tick, desk.color), x + Math.round((px(deskWidth) - GRIDS.stand.w * full) / 2), bottom, 3);
     }
-    addLabel(ops, desk.label, x + px(DESK.width / 2), bottom - GRIDS.work.h * full - px(22)); // clear of the managers' names
+    addLabel(labels, desk.label, x + px(deskWidth / 2), bottom - GRIDS.work.h * full - px(30)); // clear of the managers' names
   }
-  if (message.extra > 0) addLabel(ops, `+${message.extra}`, px(place('+', message.badge) + BADGE / 2), bottom - px(34));
+  if (message.extra > 0) addLabel(labels, `+${message.extra}`, px(place('+', message.badge) + BADGE / 2), bottom - px(34));
 
   const helperSeats = message.seats.map((seat, i) => place(`seat${i}`, seat));
   const ball = ballAt(message.crew, helperSeats, now);
@@ -145,7 +152,7 @@ function build(now) {
     const seat = helperSeats[helper.seat];
     const x = px(message.from + (seat - message.from) * done);
     const seated = done === 1 && helper.left === null;
-    spots.push({ key: helper.id, project: helper.project, x: seat - 36, ready: seated });
+    spots.push({ key: helper.id, project: helper.project, ...helperSpot(seat), ready: seated });
     if (seated) {
       addScene(ops, { scene: 'work', t: t + helper.seat * 3, tick: tick + helper.seat * 3, color: helper.color }, x, bottom, HELPER_CELL);
       for (const [bx, by, w, h, color] of ball?.players.includes(helper.seat) ? [] : bubbleRects(now, helper.seat)) {
@@ -164,21 +171,56 @@ function build(now) {
   }
 
   // The managers walk in front of the desks. Their positions are kept on the screen, not in the window.
-  managers = stepManagers(managers, {
+  office = stepOffice(office, {
     now,
     teams: message.managers,
-    desks: spots.map((s) => ({ ...s, x: s.x + message.origin })),
+    desks: spots.map((s) => ({ ...s, x: s.x + message.origin, at: s.at + message.origin })),
     from: message.from + message.origin,
+    ...officeRoom(message),
+    extras: !message.calm && !message.asking && !message.desks.some((d) => d.asking),
   });
+  const { managers, director } = office;
   const list = [...managers.values()];
-  addNames(ops, list, bottom, questions); // under the bugs: a scolding bubble shows over its own name
-  for (const m of list) {
-    busy ||= m.moving || m.paper;
+  const boss = director && { ...director, team: { name: 'Директор' } };
+  addNames(labels, boss ? [...list, boss] : list, bottom, questions);
+  const full = cellScale(dpr(), 3);
+  const drawBoss = (m, frame) => {
+    busy ||= m.moving;
+    const at = m.x - message.origin;
+    // The bubble goes to the side asked for, unless it would leave the window there.
+    const sayLeft = frame.sayLeft ? at >= BOSS.left : at > message.width - BOSS.right;
+    // As wide as a desk and room for its bubble.
     addScene(ops, {
       scene: 'manager', t: Math.round(now / 40) / 4, tick: Math.floor(now / 160), moving: m.moving, flip: m.flip,
-      paper: m.paper, given: m.given, scold: m.action === 'scold', blink: tick % 13 === 0, color: m.team.color,
-    }, px(m.x - message.origin) - (-3 - GRIDS.manager.x) * cellScale(dpr(), 3), bottom, 3); // as wide as a desk and room for its bubble
+      blink: tick % 13 === 0, ...frame, sayLeft,
+    }, px(at) - (-3 - GRIDS.manager.x) * full, bottom, 3);
+  };
+  const visit = director?.stage === 'talk' ? director : null;
+  for (const [key, m] of managers) {
+    busy ||= m.paper;
+    const partner = m.action === 'chat' && managers.get(m.errand.with);
+    const turn = Math.floor(now / TALK_MS);
+    const left = partner && m.x < partner.x;
+    const talks = partner?.action === 'chat' && (turn % 2 === 0) === left;
+    const visited = visit?.key === key ? visit : null;
+    drawBoss(m, {
+      paper: m.paper, given: m.given, scold: m.action === 'scold', color: m.team.color,
+      rest: m.action === 'tea' || m.action === 'phone' ? m.action : undefined,
+      say: talks ? TALK[turn % TALK.length] : m.action === 'phone' && turn % 3 === 0 ? 'dots' : undefined,
+      // Talking, the bubbles are on the outer sides; otherwise in front of it.
+      sayLeft: partner ? left : m.flip,
+      sorry: visited?.kind === 'scold',
+      file: visited?.kind === 'folders' && visited.given === 1,
+    });
   }
+  if (director) {
+    const talking = director.stage === 'talk';
+    drawBoss(director, {
+      grey: true, scold: talking && director.kind === 'scold', sayLeft: !director.flip,
+      file: director.kind === 'folders' && director.stage !== 'go' && director.given < 1, given: director.given,
+    });
+  }
+  ops.push(...labels);
   for (const q of questions) addScene(ops, { scene: 'ask' }, q.left, bottom, 3, question(q.t));
   return { ops, busy };
 }
@@ -210,7 +252,7 @@ function paint(ops) {
     ctx.font = `600 ${px(11)}px "Segoe UI", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const width = Math.min(ctx.measureText(op.label).width + px(10), px(DESK.width - 2));
+    const width = Math.min(ctx.measureText(op.label).width + px(10), px(DESK_LABEL));
     ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
     ctx.beginPath();
     ctx.roundRect(op.centre - width / 2, op.top, width, px(14), px(7));

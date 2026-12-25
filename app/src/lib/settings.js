@@ -4,13 +4,22 @@ const { NAME_MAX, PROJECT_NAME_MAX, cleanName } = require('./names');
 const { DEFAULT_SYMBOL, isSymbol } = require('./symbols');
 const { SESSION_COLORS, REMEMBERED } = require('./projects');
 const { cleanBirthday } = require('./holidays');
+const { NEW_FAMILY, checkFamily } = require('./family');
+const { ITEMS, NEW_MEMORY, checkMemory, itemOpen } = require('./memory');
 
 const COLORS = ['purple', 'teal', 'blue', 'pink'];
 const BROWSER_MEDIA = ['video', 'music']; // what browser playback counts as
+const CITY_MAX = 60;
 
 const DEFAULTS = Object.freeze({
   x: null, y: null, hideOnFullscreen: true, calm: false,
   color: 'purple', name: '', projects: Object.freeze([]), browserMedia: 'video', sound: true, faceit: true, flower: NEW_FLOWER,
+  family: NEW_FAMILY, // counters and dates of the family scenes, see family.js
+  reactions: true, // to the program in front, the battery and long work
+  memory: NEW_MEMORY, // experience, mood and the counts of the day, see memory.js
+  wear: '', // the thing it wears, an id of memory.ITEMS; empty: none
+  weather: false, // asks Open-Meteo about the city below, only when switched on
+  city: '',
   birthday: '', // 'DD.MM'; empty: none
   // Edited by hand only. FACEIT.exe is the file name of the installed FACEIT client.
   faceitProcesses: Object.freeze(['FACEIT.exe']),
@@ -36,6 +45,7 @@ function loadSettings(file) {
   } catch {
     // keep defaults
   }
+  const memory = checkMemory(data.memory);
   return {
     x: Number.isFinite(data.x) ? data.x : DEFAULTS.x,
     y: Number.isFinite(data.y) ? data.y : DEFAULTS.y,
@@ -47,9 +57,15 @@ function loadSettings(file) {
     projects: checkProjects(data.projects),
     browserMedia: BROWSER_MEDIA.includes(data.browserMedia) ? data.browserMedia : DEFAULTS.browserMedia,
     flower: checkFlower(data.flower),
+    family: checkFamily(data.family),
+    memory,
+    wear: ITEMS.some(({ id }) => id === data.wear) && itemOpen(data.wear, memory.xp) ? data.wear : '',
+    weather: typeof data.weather === 'boolean' ? data.weather : DEFAULTS.weather,
+    city: cleanName(data.city, CITY_MAX),
     birthday: cleanBirthday(data.birthday) ?? DEFAULTS.birthday,
     sound: typeof data.sound === 'boolean' ? data.sound : DEFAULTS.sound,
     faceit: typeof data.faceit === 'boolean' ? data.faceit : DEFAULTS.faceit,
+    reactions: typeof data.reactions === 'boolean' ? data.reactions : DEFAULTS.reactions,
     faceitProcesses: Array.isArray(data.faceitProcesses) && data.faceitProcesses.length <= 5
       && data.faceitProcesses.every(isProcessName) ? data.faceitProcesses : [...DEFAULTS.faceitProcesses],
   };
@@ -62,4 +78,4 @@ function saveSettings(file, settings) {
   fs.renameSync(tmp, file);
 }
 
-module.exports = { BROWSER_MEDIA, COLORS, NAME_MAX, cleanName, isProcessName, loadSettings, saveSettings };
+module.exports = { BROWSER_MEDIA, CITY_MAX, COLORS, NAME_MAX, cleanName, isProcessName, loadSettings, saveSettings };

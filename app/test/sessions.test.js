@@ -3,13 +3,14 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { TAIL, describe, titleFromTranscript } = require('../hook/hook');
+const { TAIL, PROJECT_HEAD, describe, claudeProject, titleFromTranscript } = require('../hook/hook');
 const { createTracker, OPEN_TTL } = require('../src/lib/states');
 const { SHOWN, shortLabel, createRoster } = require('../src/lib/roster');
 const { REMEMBERED, remember, editProject, paint } = require('../src/lib/projects');
 const { CLEAR, ENTRY_GAP, stepManager, stepManagers, wrapName, spreadLabels } = require('../src/lib/manager');
 const { SYMBOLS, symbolCells } = require('../src/lib/symbols');
-const { DESK, rowLayout } = require('../src/lib/helpers');
+const { rowLayout } = require('../src/lib/helpers');
+const { feastMirrored } = require('../src/lib/holidays');
 const { PALETTES, GRIDS, petRects } = require('../src/pet');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-sessions-'));
@@ -49,6 +50,45 @@ test('a huge transcript is read only at its ends', () => {
   const later = { type: 'ai-title', aiTitle: 'Made up' };
   assert.deepStrictEqual(titleFromTranscript(transcript('both', [title('mine'), ...filler, later])), { title: 'mine' });
   assert.strictEqual(titleFromTranscript(transcript('middle', [...filler.slice(0, 100), title('lost'), ...filler])), undefined);
+});
+
+const where = (name) => `Intro\n\n## Where you are\n\nProject: "${name}" (id: \`chan_0abc\`)\nVisibility: private`;
+const snapshot = (name) => ({ type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: ['first', where(name)] } });
+
+test('a thread of a claude.ai project is told by the project, not by the folder', () => {
+  const file = transcript('project', [{ type: 'user', message: 'x'.repeat(400 * 1024) }, snapshot('My "best" pet')]);
+  assert.strictEqual(claudeProject(file), 'My "best" pet');
+  const event = describe({ hook_event_name: 'Stop', session_id: 's', transcript_path: file, cwd: 'C:\\work\\Books' }, {});
+  assert.deepStrictEqual(event, { hook_event_name: 'Stop', session_id: 's', session_folder: 'My "best" pet', session_folder_source: 'project' });
+  assert.strictEqual(describe({ hook_event_name: 'SessionEnd', transcript_path: file }, {}).session_folder, undefined);
+});
+
+test('the words of a project line elsewhere in a conversation name no project', () => {
+  const file = transcript('quoted', [
+    { type: 'user', message: where('Quoted') },
+    { type: 'user', attachment: { type: 'prompt_snapshot', systemPrompt: [where('Wrong record')] } },
+    { type: 'attachment', attachment: { type: 'file', systemPrompt: [where('Wrong attachment')] } },
+    { type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: ['Project: "No heading" (id: `chan_0abc`)'] } },
+    '{"type":"attachment","attachment":{"type":"prompt_snapshot","systemPrompt":["Project: \\"cut',
+  ]);
+  assert.strictEqual(claudeProject(file), undefined);
+  assert.strictEqual(claudeProject(transcript('late', [{ type: 'user', message: 'x'.repeat(PROJECT_HEAD) }, snapshot('Too late')])), undefined);
+  for (const bad of [undefined, 5, path.join(dir, 'none.jsonl'), dir]) assert.strictEqual(claudeProject(bad), undefined);
+});
+
+test("the project's name takes the place of the folder, and the session is numbered in it", () => {
+  const tracker = createTracker();
+  const roster = createRoster();
+  const event = (session_id, now, extra) => tracker.apply({ session_id, hook_event_name: 'PreToolUse', ...extra }, now);
+  const look = (now) => roster.update(tracker.active(now), [], 'purple', [], tracker.alive(now));
+  event('a', 1, { session_folder: 'Books' });
+  event('b', 2, { session_folder: 'Books' });
+  look(2);
+  event('b', 3, { session_folder: 'Garden', session_folder_source: 'project' });
+  event('b', 4, { session_folder: 'Books' }); // a folder never replaces a project
+  const crew = look(4);
+  assert.deepStrictEqual(crew.managers.map((m) => m.name), ['Books', 'Garden']);
+  assert.deepStrictEqual([crew.label, crew.desks[0].label], ['гілка 1', 'гілка 1']);
 });
 
 test('the tracker lists busy sessions with their names and helpers', () => {
@@ -232,16 +272,16 @@ test('the manager of the pet\'s project has a place beside the pet, on the scree
   const area = { x: 0, y: 0, width: 1920, height: 1040 };
   for (const x of [0, 30, 600, 1300, 1830, 1866]) {
     const pet = { x, y: 944, width: 54, height: 51 };
-    const { bounds, desks, petSpot, petFlip } = rowLayout(pet, area, 36, { desks: 2, boss: true });
+    const { bounds, desks, deskWidth, petSpot, petFlip } = rowLayout(pet, area, 36, { desks: 2, boss: true });
     const middle = bounds.x + petSpot + 36;
     assert.ok(middle - 27 >= 0 && middle + 27 <= 1920, `on screen at ${x}`);
-    assert.strictEqual(Math.abs(middle - (x + 27)), 66, `beside the pet at ${x}`);
+    assert.strictEqual(Math.abs(middle - (x + 27)), 76, `beside the pet at ${x}`);
     assert.strictEqual(petFlip, middle > x + 27);
     const room = petFlip ? 1920 - (x + 27) : x + 27; // on its side of the pet, for its whole name
     assert.ok(room >= 36 + 116, `name at ${x}`);
     const far = x + 27 + (petFlip ? 1 : -1) * (36 + 116); // the far end of that name
     assert.ok(far >= bounds.x && far <= bounds.x + bounds.width, `window at ${x}`);
-    for (const left of desks) assert.ok(Math.abs(left - 26 - petSpot) >= DESK.width / 2, `desk at ${x}`);
+    for (const left of desks) assert.ok(Math.abs(left - 36 - petSpot) >= deskWidth / 2, `desk at ${x}`);
   }
 });
 
@@ -251,8 +291,23 @@ test('in a feast at work the manager stands by the pet, which is right of the mi
     const feast = { x, y: 968, width: 210, height: 72 };
     const { bounds, petSpot, petFlip } = rowLayout(feast, area, 105, { desks: 2, boss: true, right: 69 });
     const pet = x + 105 + 69;
-    assert.strictEqual(bounds.x + petSpot + 36 - pet, 66, `at ${x}`);
+    assert.strictEqual(bounds.x + petSpot + 36 - pet, 76, `at ${x}`);
     assert.strictEqual(petFlip, true);
+  }
+});
+
+test('the manager stands by the working pet, not by the feast, on either side of the screen', () => {
+  const area = { x: 0, y: 0, width: 1920, height: 1040 };
+  for (const x of [0, 300, 700, 900, 1300, 1710]) {
+    const feast = { x, y: 968, width: 210, height: 72 };
+    const side = feastMirrored(feast, area) ? -1 : 1;
+    for (const desks of [0, 2]) {
+      const { bounds, petSpot, desks: seats, seats: helpers } = rowLayout(feast, area, 105, { desks, boss: true, right: 69 * side });
+      // No desk and no helper on the family's side of the table.
+      for (const left of [...seats, ...helpers]) assert.ok((bounds.x + left + 24 - (x + 105)) * side > 105, `seat at ${x}`);
+      const manager = bounds.x + petSpot + 36 - (x + 105); // its middle, from the middle of the scene
+      assert.strictEqual(manager, 145 * side, `at ${x}, ${desks} desks`); // past the pet at 69, away from the table
+    }
   }
 });
 

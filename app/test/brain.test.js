@@ -259,6 +259,7 @@ test('a click keeps the home, a drag moves it by as much as the cursor went', ()
   assert.ok(window.x + window.width / 2 < spot.x + size.width / 2); // the edge pushed it inwards
   const cursor = { x: 1400, y: 790 };
   assert.strictEqual(dragHome(spot, cursor, { ...cursor }, size, areas), null);
+  assert.strictEqual(dragHome(spot, cursor, { x: 1403, y: 792 }, size, areas), null); // a shaky click
   assert.deepStrictEqual(dragHome(spot, cursor, { x: 1300, y: 790 }, size, areas), { x: spot.x - 100, y: spot.y });
 });
 
@@ -280,4 +281,38 @@ test('an activity is not broken off by wandering about or dancing', () => {
   const frames = run(createBrain({ rng: seeded(7) }), { idle: 'paint' }, 0, 30 * MIN);
   assert.deepStrictEqual(names(frames), ['paint']);
   assert.ok(frames.every((f) => f.x === home.x && f.y === home.y));
+});
+
+test('at work during a feast the pet takes the middle side of the screen, the family the edge side', () => {
+  for (const [x, flip] of [[0, false], [home.x, true]]) {
+    const brain = createBrain({ rng: seeded(1) });
+    const at = { ...base, idle: 'feast', home: { x, y: home.y } };
+    run(brain, at, 0, 4000);
+    const frame = brain.tick({ ...at, claude: 'work', now: 6000 });
+    assert.deepStrictEqual([frame.scene, frame.flip], ['feastwork', flip]);
+  }
+});
+
+const news = { name: 'testfail', ms: 7000, note: 'Тести впали…', atWork: 'also', wakes: true };
+
+test('news shows at the laptop while Claude works and also when it is free, never over a question', () => {
+  for (const [claude, shown] of [['work', 'testfail'], ['idle', 'testfail'], ['ask', undefined]]) {
+    const brain = createBrain({ rng: seeded(1) });
+    run(brain, { claude: claude === 'work' ? 'work' : 'idle' }, 0, 6000);
+    const frames = run(brain, { claude, reaction: news }, 6100, 7000);
+    assert.strictEqual(frames.find((f) => f.started)?.started, shown, claude);
+  }
+  const brain = createBrain({ rng: seeded(1) });
+  run(brain, {}, 0, 6000);
+  const watching = { kind: 'video', screen: 0, since: 6000 };
+  assert.ok(run(brain, { watching, full: [true, false], reaction: news }, 6100, 20000).every((f) => !f.started));
+});
+
+test('a turn the rate limit stopped is not celebrated', () => {
+  const brain = createBrain({ rng: seeded(1) });
+  run(brain, { claude: 'work' }, 0, 20000);
+  const reaction = { name: 'nobattery', ms: 15000, wakes: true };
+  const frames = run(brain, { reaction }, 20100, 22000);
+  assert.ok(frames.every((f) => f.scene !== 'celebrate'));
+  assert.strictEqual(frames.at(-1).scene, 'nobattery');
 });

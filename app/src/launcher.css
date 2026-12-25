@@ -26,6 +26,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 nav button { border-color: transparent; text-align: left; }
 nav button.on { background: var(--hover); font-weight: 600; box-shadow: inset 3px 0 var(--accent); }
 button.primary, button.primary:hover:enabled { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.link, button.link:hover:enabled { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline; }
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .preview { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 156px; border: 1px solid var(--line); border-radius: 8px; padding-bottom: 14px; }
 #preview-name { font-weight: 600; margin-bottom: 2px; }
@@ -33,7 +34,7 @@ button.primary, button.primary:hover:enabled { background: var(--accent); border
 input[type="text"], input[type="time"] { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); user-select: text; }
 label { display: flex; align-items: center; gap: 8px; padding: 5px 0; }
 input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
-#colors button[aria-pressed="true"], #browser button[aria-pressed="true"], .tile[aria-pressed="true"], .symbols button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#colors button[aria-pressed="true"], #items button[aria-pressed="true"], #browser button[aria-pressed="true"], .tile[aria-pressed="true"], .symbols button[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; }
 .tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 6px; font-size: 12px; }
 .tile canvas { max-width: 100%; }

@@ -37,7 +37,8 @@ function draw() {
 }
 
 // frame.tick is time counted in ticks, with fractions, so that movements have in-between poses.
-const QUICK = new Set(['run', 'walk', 'butterfly', 'dance', 'energy', 'umbrella', 'catch', 'plane']); // these move faster
+const QUICK = new Set(['run', 'walk', 'butterfly', 'dance', 'energy', 'umbrella', 'catch', 'plane',
+  'giggle', 'fly', 'dart', 'caught']); // these move faster
 const tickMs = () => (QUICK.has(frame.scene) ? 160 : 300);
 const FRAME_MS = 40;
 const RESTING_MS = 100; // slow scenes need fewer in-between poses
@@ -59,21 +60,23 @@ setTimeout(animate, FRAME_MS);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, peek = 0, festive, scarf, seated, color, growth, name = '', narrow = false, side = 0 }) {
+function setScene({ scene, flip, peek = 0, festive, scarf, wear, seated, color, growth, things, name = '', narrow = false, side = 0 }) {
   frame.flip = flip;
   frame.peek = peek;
   frame.festive = festive;
   frame.scarf = scarf;
+  frame.wear = wear;
   frame.seated = seated;
   frame.color = color;
   frame.growth = growth;
+  frame.things = things;
   label.textContent = name;
   label.hidden = !name;
   label.classList.toggle('narrow', narrow);
   canvas.style.left = `${side}px`; // the window is wider than the pet when the name is
   // The name is over the pet, also where it is drawn right of the middle of the scene.
   const grid = GRIDS[scene];
-  const right = PET_RIGHT[scene];
+  const right = PET_RIGHT[scene] && PET_RIGHT[scene] * (frame.flip ? -1 : 1);
   const offCentre = right && (9 - grid.x + right) * cellScale(window.devicePixelRatio) / window.devicePixelRatio - grid.w * CELL / 2;
   label.style.left = right ? `calc(50% + ${offCentre}px)` : '';
   if (scene === frame.scene) {
@@ -172,6 +175,15 @@ canvas.addEventListener('pointerup', (e) => {
 });
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('lostpointercapture', endDrag);
+
+// Electron tells the main process whether the computer runs on its battery, but not how much is
+// left: the page asks Chromium. Without a battery it answers full and on the charger.
+navigator.getBattery?.().then((battery) => {
+  const tell = () => window.petHost.battery(battery.level, battery.charging);
+  battery.onlevelchange = tell;
+  battery.onchargingchange = tell;
+  tell();
+});
 
 draw();
 scheduleBlink();

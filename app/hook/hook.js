@@ -5,11 +5,13 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
-// Only these leave the hook. No prompts, commands, file paths or tool output. The last three are the
-// label of the session's bug: its title ('ai' as its source: Claude Code made it up, the user did
-// not), and the name (not the path) of its project's folder.
+// Only these leave the hook. No prompts, commands, file paths or tool output. The four session_ ones
+// are the label of the session's bug: its title ('ai' as its source: Claude Code made it up, the user
+// did not), and its project: the name of the claude.ai project ('project' as its source), else the
+// name (not the path) of its folder. The last two are worked out here: tests ('passed' or 'failed')
+// and limit ('rate_limit': the turn stopped because of it).
 const FIELDS = ['hook_event_name', 'session_id', 'agent_id', 'agent_type', 'tool_name', 'notification_type',
-  'session_title', 'session_title_source', 'session_folder'];
+  'session_title', 'session_title_source', 'session_folder', 'session_folder_source', 'tests', 'limit'];
 const NAME_MAX = 60;
 
 function pick(input) {
@@ -80,8 +82,45 @@ function titleFromTranscript(file) {
   }
 }
 
-// Claude Code tells a hook no project name, only folders. The project is the git repository the
-// folder is in (for a linked worktree, the repository it was made from), else the folder itself.
+// A thread of a claude.ai project is told the project's name in its system prompt, a copy of which
+// Claude Code writes into the transcript (about 300 KB in; the format is not documented). Only that
+// record is parsed: the same words anywhere else in the conversation do not count.
+const PROJECT_HEAD = 4 * 1024 * 1024; // a large first message comes before it
+const PROJECT_LINE = /## Where you are\r?\n\r?\nProject: "(.*)" \(id: `chan_[A-Za-z0-9]+`\)/;
+
+function claudeProject(file) {
+  let fd;
+  try {
+    if (typeof file !== 'string' || !file.endsWith('.jsonl')) return undefined;
+    const info = fs.statSync(file);
+    if (!info.isFile()) return undefined;
+    fd = fs.openSync(file, 'r');
+    const buffer = Buffer.alloc(Math.min(info.size, PROJECT_HEAD));
+    const text = buffer.toString('utf8', 0, fs.readSync(fd, buffer, 0, buffer.length, 0));
+    for (const line of text.split('\n')) {
+      if (!line.includes('"prompt_snapshot"') || !line.includes('Project: \\"')) continue;
+      try {
+        const record = JSON.parse(line);
+        if (record?.type !== 'attachment' || record.attachment?.type !== 'prompt_snapshot') continue;
+        for (const part of record.attachment.systemPrompt) {
+          const name = typeof part === 'string' && PROJECT_LINE.exec(part)?.[1];
+          if (name) return cleanName(name);
+        }
+      } catch {
+        // a line cut at the limit, or not the shape we know
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to do */ }
+  }
+}
+
+// Claude Code tells a hook no project name, only folders. Without a claude.ai project, the project is the
+// git repository the folder is in (for a linked worktree, the repository it was made from), else the folder
+// itself.
 function projectRoot(folder) {
   for (let at = path.resolve(folder); at !== path.dirname(at); at = path.dirname(at)) {
     try {
@@ -97,6 +136,46 @@ function projectRoot(folder) {
   return folder;
 }
 
+// Is this shell command a test run whose exit code is that of the tests? The command is looked at
+// here and nowhere else: it is not kept and not sent. Behind a pipe, "||" or a later command the
+// exit code says nothing about the tests, so such a command does not count.
+const COMMAND_MAX = 2000;
+const TEST_RUNS = [
+  /^(npm|pnpm|yarn|bun)( (--prefix|--filter) \S+| (-r|-s|--silent|--recursive|--workspaces))*( run)? (test|t)(:\S+)?( |$)/,
+  /^node( -\S+)* --test( |=|$)/,
+  /^((npx|bunx|pnpm exec|yarn) )?(jest|vitest|mocha|ava|playwright test|cypress run)( |$)/,
+  /^((python3?|py)( -3)? -m )?(pytest|unittest)( |$)/,
+  /^(tox|ctest|rspec|bundle exec rspec|(\.\/)?vendor\/bin\/phpunit|phpunit)( |$)/,
+  /^(cargo( nextest)?|go|dotnet|deno|mix|swift|flutter|dart|rails|make) test( |$)/,
+  /^(mvn|gradle|\.\/gradlew|\.\\gradlew(\.bat)?)( -\S+)* (test|verify)( |$)/,
+];
+const NOT_A_RUN = / (--help|-h|--version|--list|--listTests|--collect-only|--co|--dry-run|--no-run)( |=|$)/;
+
+function isTestRun(command) {
+  if (typeof command !== 'string' || command.length > COMMAND_MAX) return false;
+  const bare = command.trim().replace(/"(\\.|[^"\\])*"|'[^']*'/g, '_') // quoted words cannot chain
+    .replace(/\d?>&\d|&>>?\s*\S+|\d?>>?\s*\S+/g, ''); // nor do redirections
+  if (/[\r\n]/.test(bare)) return false;
+  const steps = bare.split(/&&|;/).map((step) => step.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  const last = steps.pop() ?? '';
+  if (/[|&]/.test(last) || !steps.every((step) => /^((cd|pushd|Set-Location|export)( |$)|\$env:\w+ ?=)/i.test(step))) return false;
+  const run = last.replace(/^(\w+=\S* )+/, '').replace(/^(uv|poetry) run /, '');
+  return TEST_RUNS.some((pattern) => pattern.test(run)) && !NOT_A_RUN.test(run);
+}
+
+// 'passed', 'failed' or undefined. A run in the background or cut off has no result.
+function testResult(input) {
+  if (!['Bash', 'PowerShell'].includes(input?.tool_name)) return undefined;
+  const event = input.hook_event_name;
+  if (event !== 'PostToolUse' && event !== 'PostToolUseFailure') return undefined;
+  const { tool_input: given, tool_response: answer } = input;
+  if (given?.run_in_background || input.is_interrupt || answer?.interrupted || answer?.backgroundTaskId) return undefined;
+  // Some failed calls arrive as PostToolUse with the error text for an answer.
+  if (event === 'PostToolUse' && typeof answer === 'string') return undefined;
+  if (!isTestRun(given?.command)) return undefined;
+  return event === 'PostToolUse' ? 'passed' : 'failed';
+}
+
 // What is sent to the pet for one hook input.
 function describe(input, env = process.env) {
   const ending = input?.hook_event_name === 'SessionEnd';
@@ -104,11 +183,16 @@ function describe(input, env = process.env) {
   const { title, source } = (ending ? undefined : given ? { title: given } : titleFromTranscript(input?.transcript_path)) ?? {};
   // CLAUDE_PROJECT_DIR is where the session started; cwd moves when a command changes folder.
   const folder = env.CLAUDE_PROJECT_DIR || input?.cwd;
+  const project = ending ? undefined : claudeProject(input?.transcript_path);
+  const named = !ending && typeof folder === 'string' && folder ? cleanName(path.basename(projectRoot(folder))) : undefined;
   return pick({
     ...input,
     session_title: title,
     session_title_source: source,
-    session_folder: !ending && typeof folder === 'string' && folder ? cleanName(path.basename(projectRoot(folder))) : undefined,
+    session_folder: project ?? named,
+    session_folder_source: project ? 'project' : undefined,
+    tests: testResult(input),
+    limit: input?.hook_event_name === 'StopFailure' && input.error === 'rate_limit' ? 'rate_limit' : undefined,
   });
 }
 
@@ -169,5 +253,5 @@ function run() {
   });
 }
 
-module.exports = { FIELDS, TAIL, pick, describe, titleFromTranscript, send, serverFile, run };
+module.exports = { FIELDS, TAIL, PROJECT_HEAD, pick, describe, claudeProject, titleFromTranscript, isTestRun, send, serverFile, run };
 if (require.main === module) run();

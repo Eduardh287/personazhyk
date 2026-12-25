@@ -6,7 +6,7 @@ const { DESKS, updateCrew, seatInOrder, rowLayout, walkTime, progress } = requir
 const { SPEED } = require('./lib/manager');
 
 const LINGER = 7000; // ms at least the managers get to walk off after everybody else has gone
-const NOBODY = { desks: [], extra: 0, helpers: [], managers: [], own: null };
+const NOBODY = { desks: [], extra: 0, helpers: [], managers: [], own: null, calm: false, state: 'idle' };
 
 function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {} }) {
   let win = null;
@@ -69,7 +69,7 @@ function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {}
     win?.destroy(); // 'closed' resets the state
   }
 
-  // next: what the roster says, { desks, extra, helpers, managers, own }.
+  // next: what the roster says, { state, desks, extra, helpers, managers, own }, and calm from the settings.
   function update(next = view) {
     view = next;
     clearTimeout(timer);
@@ -103,9 +103,9 @@ function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {}
 
     const dressed = (list) => list.map((h) => ({ ...h, ...looks.get(h.id) }));
     message = {
-      crew: dressed(crew), desks: dressed(deskCrew), extra: view.extra, managers: view.managers, own: view.own,
+      crew: dressed(crew), desks: dressed(deskCrew), extra: view.extra, managers: view.managers, own: view.own, calm: view.calm, asking: view.state === 'ask',
       pet: layout.pet, petHalf: half, petSpot: layout.petSpot, petFlip: layout.petFlip, width: layout.bounds.width,
-      seats: layout.seats, deskSeats: layout.desks, badge: layout.badge, from: layout.from, origin: layout.bounds.x,
+      seats: layout.seats, deskSeats: layout.desks, deskWidth: layout.deskWidth, badge: layout.badge, from: layout.from, origin: layout.bounds.x,
       roof: Math.max(0, area.y - layout.bounds.y),
     };
     if (!win) open(layout.bounds);

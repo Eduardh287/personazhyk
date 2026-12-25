@@ -51,8 +51,8 @@ function createRoster() {
 
     for (const id of numbers.keys()) if (!byId.has(id) && !open.has(id)) numbers.delete(id);
     for (const s of sessions) {
-      if (!s.folder || numbers.has(s.id)) continue;
       const project = keyOf(s.folder);
+      if (!s.folder || numbers.get(s.id)?.project === project) continue;
       const used = new Set([...numbers.values()].filter((v) => v.project === project).map((v) => v.n));
       let n = 1;
       while (used.has(n)) n += 1;
