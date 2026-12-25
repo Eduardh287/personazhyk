@@ -155,7 +155,7 @@ function pack({ zip, out, root = ROOT, commit = gitCommit(root) }) {
   return target;
 }
 
-module.exports = { readZip, writeTar, runtimeFiles, appFiles, pack };
+module.exports = { readZip, writeTar, runtimeFiles, appFiles, gitCommit, unix, pack };
 
 if (require.main === module) {
   const [zip, out = path.join(ROOT, 'dist')] = process.argv.slice(2);

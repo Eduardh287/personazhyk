@@ -26,7 +26,7 @@ function pick(input) {
 function cleanName(value) {
   if (typeof value !== 'string') return undefined;
   const text = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
-  return [...text].slice(0, NAME_MAX).join('') || undefined;
+  return [...text].slice(0, NAME_MAX).join('').trim() || undefined; // the cut may leave a space
 }
 
 // Claude Code puts a custom title into the input of some events only, and a title it made up by
@@ -253,5 +253,5 @@ function run() {
   });
 }
 
-module.exports = { FIELDS, TAIL, PROJECT_HEAD, pick, describe, claudeProject, titleFromTranscript, isTestRun, send, serverFile, run };
+module.exports = { FIELDS, TAIL, PROJECT_HEAD, pick, cleanName, describe, claudeProject, titleFromTranscript, isTestRun, send, serverFile, run };
 if (require.main === module) run();

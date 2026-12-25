@@ -12,10 +12,13 @@ const { createReactions } = require('./lib/reactions');
 const { SCENES: FAMILY_SCENES, roomThings, createFamily } = require('./lib/family');
 const { createMemory, itemOpen } = require('./lib/memory');
 const { createWeather } = require('./lib/weather');
+const { createCloud, newChannel } = require('./lib/cloud');
+const { writePlugin } = require('./lib/cloud-plugin');
+const { HEIGHT: CLOUD_HEIGHT } = require('./lib/cloud-art');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { createRoster } = require('./lib/roster');
-const { editProject } = require('./lib/projects');
+const { addProject, removeProject, editProject } = require('./lib/projects');
 const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
 const { AT_WORK, WIDE_SCENES, roomScene, feastMirrored, cleanBirthday, wearsScarf } = require('./lib/holidays');
@@ -30,12 +33,15 @@ const { backend, toDip, x11Relaunch } = require('./lib/platform');
 const { startWatcher: startSystemWatcher } = require('./lib/platform/watcher');
 const { collect, toolNotice } = require('./lib/platform/diagnostics');
 const { createPlacement } = require('./lib/platform/placement');
+const { onAllSpaces } = require('./lib/platform/mac');
 const { trayIcon } = require('./tray-icon');
 
 const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
 const BASE = sizeOf('stand'); // the saved position is the top-left corner of this box
 const APP_DIR = path.join(__dirname, '..');
 const LABEL_ROW = 16; // px above the pet for its name
+// The desk scenes: only over these the cloud of a cloud session is drawn.
+const CLOUD_SCENES = new Set(['work', 'ask', 'letter', 'energy', 'feastwork', 'birthdaywork']);
 // The widest a session's name may be over the pet: the next desk's label starts just beyond half of it.
 const TAG_MAX = 72;
 const STROKE_MARGIN = 12; // px around the pet's box that still count as stroking it
@@ -69,6 +75,8 @@ let win;
 let family;
 let memory;
 let weather;
+let cloud;
+let petCloud = false; // the pet's own session runs in the cloud
 let tray;
 let settings;
 let settingsFile;
@@ -120,8 +128,10 @@ function logError(message) {
 function save() {
   try {
     saveSettings(settingsFile, settings);
+    return true;
   } catch (err) {
     logError(`cannot save settings: ${err.message}`);
+    return false;
   }
 }
 
@@ -132,10 +142,14 @@ const offCentre = () => (PET_RIGHT[scene] ?? 0) * CELL * (flip ? -1 : 1); // neg
 const tag = () => note ?? sessionTag ?? settings.name;
 const narrow = () => Boolean(sessionTag) && !note; // beside the desks a session's name is cut short
 
+const clouded = () => petCloud && CLOUD_SCENES.has(scene);
+
 function padding() {
-  if (!tag()) return { top: 0, side: 0 };
+  // The name goes above the cloud.
+  const over = clouded() ? Math.max(0, CLOUD_HEIGHT + 2 - sizeOf(scene).height) : 0;
+  if (!tag()) return { top: over, side: 0 };
   const wide = Math.min([...tag()].length * 8 + 12, narrow() ? TAG_MAX : Infinity);
-  return { top: LABEL_ROW, side: Math.max(0, Math.ceil(Math.abs(offCentre()) + (wide - sizeOf(scene).width) / 2)) };
+  return { top: over + LABEL_ROW, side: Math.max(0, Math.ceil(Math.abs(offCentre()) + (wide - sizeOf(scene).width) / 2)) };
 }
 
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
@@ -193,7 +207,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, peek, festive, scarf, wear: settings.wear, seated, color: petColor ?? settings.color, growth: settings.flower.stage, things: roomThings(settings.family.days), name: tag(), narrow: narrow(), side: placed.left, roof: placed.roof });
+  win.webContents.send('scene', { scene, flip, peek, festive, scarf, wear: settings.wear, seated, color: petColor ?? settings.color, growth: settings.flower.stage, things: roomThings(settings.family.days), name: tag(), narrow: narrow(), side: placed.left, roof: placed.roof, cloud: clouded() });
 }
 
 const screenOf = (rect) => {
@@ -230,6 +244,9 @@ function keepMemory() {
   launcher?.changed();
 }
 
+// Cloud sessions are listened to only while switched on, and not while the pet is stopped.
+const askCloud = () => cloud.update({ enabled: settings.cloud, channel: settings.cloudChannel, paused: asleep });
+
 // The weather is asked only while switched on, and not while the pet is stopped.
 const askWeather = (now) => weather.update({ enabled: settings.weather, city: settings.city, paused: asleep, now });
 
@@ -262,6 +279,8 @@ function refresh() {
     save();
     launcher?.changed();
   }
+  const wasPetCloud = petCloud;
+  petCloud = crew.cloud;
   const wasAsking = petClaude === 'ask';
   petClaude = crew.state;
   const wasPreview = preview;
@@ -332,7 +351,7 @@ function refresh() {
   }
   const holidays = isFestive(new Date(now));
   const dressed = wearsScarf(new Date(now), settings.birthday);
-  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor || (frame.note ?? null) !== note) {
+  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor || petCloud !== wasPetCloud || (frame.note ?? null) !== note) {
     scene = frame.scene;
     flip = frame.flip;
     peek = frame.peek;
@@ -432,8 +451,10 @@ function applyPause() {
     watcher = null;
     report = null;
     askWeather(Date.now()); // a lookup on its way goes no further
+    askCloud();
     updateVisibility();
   } else {
+    askCloud();
     startWatcher();
     cursorTimer = setInterval(sendCursor, 50);
     updateVisibility();
@@ -465,15 +486,23 @@ function checkFaceit() {
   });
 }
 
-const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'reactions', 'weather', 'autostart'];
+const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'reactions', 'weather', 'cloud', 'autostart'];
 
-// One change from the tray or the settings window. Values are checked here.
+// One change from the tray or the settings window. Values are checked here. May return words for
+// the owner.
 function change(key, value) {
+  let note;
   if (SWITCHES.includes(key) && typeof value === 'boolean') {
     if (key === 'autostart') writeAutostart(app, process.execPath, APP_DIR, value);
     else settings[key] = value;
+    if (key === 'cloud' && value) settings.cloudChannel ||= newChannel();
   } else if (key === 'color' && COLORS.includes(value)) settings.color = value;
+  else if (key === 'cloudChannel') settings.cloudChannel = newChannel(); // the old name is given up
   else if (key === 'project') settings.projects = editProject(settings.projects, value);
+  else if (key === 'addProject') {
+    const busy = tracker.active(Date.now()).map((s) => s.folder).filter(Boolean);
+    ({ list: settings.projects, note } = addProject(settings.projects, value, busy));
+  } else if (key === 'removeProject') settings.projects = removeProject(settings.projects, value);
   else if (key === 'browserMedia' && BROWSER_MEDIA.includes(value)) settings.browserMedia = value;
   else if (key === 'name' && typeof value === 'string') settings.name = cleanName(value);
   else if (key === 'city' && typeof value === 'string') settings.city = cleanName(value, CITY_MAX);
@@ -486,6 +515,10 @@ function change(key, value) {
   else throw new Error(`unknown setting ${String(key).slice(0, 40)}`);
   if (key !== 'autostart') save();
   if (key === 'faceit') checkFaceit();
+  if (key === 'cloud' || key === 'cloudChannel') {
+    if (!settings.cloud || key === 'cloudChannel') tracker.dropCloud();
+    askCloud();
+  }
   if (key === 'weather' || key === 'city') askWeather(Date.now()); // also while the pet is stopped
   if (key === 'color') {
     petColor = null; // worked out again by the refresh below
@@ -494,6 +527,7 @@ function change(key, value) {
   if (key === 'color' || key === 'name' || key === 'wear') send();
   buildMenu();
   refresh();
+  return note;
 }
 
 function setSchedule(data) {
@@ -649,6 +683,7 @@ function createWindow() {
     focusable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
+    acceptFirstMouse: true, // macOS only: the first click reaches the pet, though it never has the focus
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -661,6 +696,7 @@ function createWindow() {
   });
   win.setAlwaysOnTop(true, 'screen-saver'); // the highest level, above fullscreen windows
   if (clickThrough) win.setIgnoreMouseEvents(true);
+  onAllSpaces(win);
   screen.manage?.(win, 'Персонажик: жучок');
   win.on('closed', () => clearInterval(cursorTimer));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -725,6 +761,21 @@ function createTray() {
   buildMenu();
 }
 
+// `--cloud-plugin=<folder>`, given by an agent that installs the pet with its owner's consent: switches
+// cloud sessions on and writes the plugin there, so that the channel's name is never printed.
+function cloudPluginAsked(argv) {
+  const folder = argv.find((arg) => arg.startsWith('--cloud-plugin='))?.slice('--cloud-plugin='.length);
+  if (!folder) return;
+  try {
+    change('cloud', true);
+    if (!save()) return; // an unsaved channel would be lost at the next start
+    writePlugin(folder, settings.cloudChannel);
+    launcher?.changed();
+  } catch (err) {
+    logError(`cannot write the cloud plugin: ${err.message}`);
+  }
+}
+
 const x11Args = x11Relaunch();
 
 if (x11Args) {
@@ -737,11 +788,17 @@ if (x11Args) {
   delete process.env.PERSONAZHYK_X11_RELAUNCH;
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID); // also the name of the autostart entry
   app.on('second-instance', (_e, argv) => {
-    if (argv.includes('--launcher')) app.whenReady().then(() => launcher?.open());
+    // macOS: a copy opened by hand beside one started with the system gets no arguments either.
+    const asked = argv.includes('--launcher') || (process.platform === 'darwin' && !argv.includes('--autostart'));
+    if (asked) app.whenReady().then(() => launcher?.open());
+    app.whenReady().then(() => cloudPluginAsked(argv));
   });
   app.whenReady().then(() => {
+    // macOS: no Dock icon (the packed app also says so in Info.plist), only the menu bar.
+    if (process.platform === 'darwin') app.dock?.hide();
     // The pages are local only: refuse their every network request and permission. The main process
-    // itself goes out only for the updates the user asks for and, when switched on, the weather.
+    // itself goes out only for the updates the user asks for and, when switched on, the weather and the
+    // signals of cloud sessions.
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
       callback({ cancel: !/^(file|devtools):/.test(details.url) });
     });
@@ -754,6 +811,14 @@ if (x11Args) {
     weather = createWeather({
       onChange: () => {
         launcher?.changed();
+        refresh();
+      },
+    });
+    cloud = createCloud({
+      onChange: () => launcher?.changed(),
+      onEvents: (events) => {
+        for (const { event, at } of events) tracker.apply(event, at);
+        hearClaude();
         refresh();
       },
     });
@@ -774,7 +839,10 @@ if (x11Args) {
     createWindow();
     screen.onLost?.(() => launcher?.open('home'));
     helpers = createHelpers({
-      manage: (window, bounds) => screen.manage?.(window, 'Персонажик: ряд', bounds),
+      manage: (window, bounds) => {
+        onAllSpaces(window);
+        screen.manage?.(window, 'Персонажик: ряд', bounds);
+      },
       pet: () => ({
         isDestroyed: () => win.isDestroyed(),
         isVisible: () => win.isVisible(),
@@ -808,6 +876,7 @@ if (x11Args) {
       change,
       memory: () => memory.summary(Date.now()),
       weather: () => weather.status(),
+      cloud: () => cloud.status(),
       setSchedule,
       setStopped,
       playPreview,
@@ -826,7 +895,13 @@ if (x11Args) {
       }),
     });
     listen();
-    if (process.argv.includes('--launcher')) launcher.open();
+    askCloud();
+    // macOS: an app opened by hand (Finder, the shortcut) gets no arguments, and opening it again
+    // only "activates" the running one.
+    const byHand = process.platform === 'darwin' && !process.argv.includes('--autostart');
+    if (process.argv.includes('--launcher') || byHand) launcher.open();
+    if (process.platform === 'darwin') app.on('activate', () => launcher.open());
+    cloudPluginAsked(process.argv);
 
     // A monitor was plugged or unplugged, or its scaling changed (games do that too).
     screen.on('display-removed', refresh);

@@ -10,7 +10,7 @@ test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const extra = { color: 'purple', name: '', projects: [], browserMedia: 'video', sound: true, faceit: true, reactions: true, faceitProcesses: ['FACEIT.exe'], flower: { stage: 0, day: '' }, birthday: '',
   family: { seen: '', days: 0, ill: '', friday: '', trip: false },
-  memory: { xp: 0, level: 1, mood: 40, moodAt: 0, day: '', tasks: 0, passed: 0, failed: 0, summed: '' }, wear: '', weather: false, city: '' };
+  memory: { xp: 0, level: 1, mood: 40, moodAt: 0, day: '', tasks: 0, passed: 0, failed: 0, summed: '' }, wear: '', weather: false, city: '', cloud: false, cloudChannel: '' };
 const defaults = { x: null, y: null, hideOnFullscreen: true, calm: false, ...extra };
 const file = (name, text) => {
   const full = path.join(dir, name);
@@ -38,7 +38,7 @@ test('saved settings load back', () => {
     flower: { stage: 2, day: '2026-5-3' }, birthday: '01.01',
     family: { seen: '2026-05-03', days: 9, ill: '2026-06-01', friday: '2026-05-01', trip: true },
     memory: { xp: 6, level: 2, mood: 55, moodAt: 9, day: '2026-05-03', tasks: 1, passed: 2, failed: 3, summed: '2026-05-02' },
-    wear: 'bow', weather: true, city: 'Київ',
+    wear: 'bow', weather: true, city: 'Київ', cloud: true, cloudChannel: `zhuchok-${'0a'.repeat(20)}`,
   };
   saveSettings(full, settings);
   assert.deepStrictEqual(loadSettings(full), settings);
@@ -53,6 +53,13 @@ test('damaged project entries are dropped or cleaned', () => {
     { id: 'b', name: 'x'.repeat(30), color: 'red', picked: false, symbol: 'star' }, // saved before symbols
     { id: 'c', name: '', color: 'red', picked: false, symbol: 'star' },
   ]);
+});
+
+test('a project added by hand stays added and is not cut off by newer ones', () => {
+  const of = (id, more) => ({ id, name: '', color: 'red', picked: false, symbol: 'star', ...more });
+  const projects = [of('Garden', { added: true }), ...Array.from({ length: 30 }, (_, i) => of(`p${i}`))];
+  const loaded = loadSettings(file('added.json', JSON.stringify({ projects }))).projects;
+  assert.deepStrictEqual(loaded, [projects[0], ...projects.slice(2)]);
 });
 
 test('a birthday is read back as day and month, and a wrong one is none', () => {

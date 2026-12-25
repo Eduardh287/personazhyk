@@ -28,12 +28,52 @@ function draw() {
     canvas.height = height;
     canvas.style.width = `${width / window.devicePixelRatio}px`;
     canvas.style.height = `${height / window.devicePixelRatio}px`;
-    label.style.bottom = canvas.style.height;
+    placeCloud();
   } else ctx.clearRect(0, 0, width, height);
   for (const [x, y, w, h, color] of rects) {
     ctx.fillStyle = color;
     ctx.fillRect(x, y, w, h);
   }
+}
+
+// A cloud session: the cloud and the signal going up to it, and the name above them.
+const sky = document.getElementById('cloud');
+const CLOUD_WIDTH = 32;
+let clouded = false;
+let skyTimer = null;
+let skyShift = 0; // where a feast draws the pet off the middle of its picture
+
+function placeCloud() {
+  label.style.bottom = clouded ? `${window.CloudArt.HEIGHT + 2}px` : canvas.style.height;
+  sky.hidden = !clouded;
+  sky.style.left = `${(parseFloat(canvas.style.left) || 0) + (parseFloat(canvas.style.width) || 0) / 2 - CLOUD_WIDTH / 2 + skyShift}px`;
+}
+
+function drawCloud() {
+  const { HEIGHT, STEP, cloudRects } = window.CloudArt;
+  const dpr = window.devicePixelRatio;
+  const px = (v) => Math.round(v * dpr);
+  sky.width = px(CLOUD_WIDTH);
+  sky.height = px(HEIGHT);
+  sky.style.width = `${CLOUD_WIDTH}px`;
+  sky.style.height = `${HEIGHT}px`;
+  const g = sky.getContext('2d');
+  for (const [x, y, w, h, color] of cloudRects(Date.now())) {
+    const left = px(x + CLOUD_WIDTH / 2);
+    const top = px(y + HEIGHT);
+    g.fillStyle = color;
+    g.fillRect(left, top, px(x + w + CLOUD_WIDTH / 2) - left, px(y + h + HEIGHT) - top);
+  }
+  skyTimer = setTimeout(drawCloud, STEP);
+}
+
+function setCloud(on) {
+  if (on !== clouded) {
+    clouded = on;
+    clearTimeout(skyTimer);
+    if (on) drawCloud();
+  }
+  placeCloud();
 }
 
 // frame.tick is time counted in ticks, with fractions, so that movements have in-between poses.
@@ -60,7 +100,7 @@ setTimeout(animate, FRAME_MS);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, peek = 0, festive, scarf, wear, seated, color, growth, things, name = '', narrow = false, side = 0 }) {
+function setScene({ scene, flip, peek = 0, festive, scarf, wear, seated, color, growth, things, name = '', narrow = false, side = 0, cloud = false }) {
   frame.flip = flip;
   frame.peek = peek;
   frame.festive = festive;
@@ -79,8 +119,11 @@ function setScene({ scene, flip, peek = 0, festive, scarf, wear, seated, color, 
   const right = PET_RIGHT[scene] && PET_RIGHT[scene] * (frame.flip ? -1 : 1);
   const offCentre = right && (9 - grid.x + right) * cellScale(window.devicePixelRatio) / window.devicePixelRatio - grid.w * CELL / 2;
   label.style.left = right ? `calc(50% + ${offCentre}px)` : '';
+  skyShift = right ? offCentre : 0;
+  setCloud(cloud);
   if (scene === frame.scene) {
     draw();
+    placeCloud();
     return;
   }
   turnTimers.forEach(clearTimeout);

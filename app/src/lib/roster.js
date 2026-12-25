@@ -84,12 +84,14 @@ function createRoster() {
       label: main ? labelOf(main) : null,
       desks: placed.map((id) => ({
         id, project: projectOf(id), color: colorOf(id), label: labelOf(byId.get(id)), asking: byId.get(id).state === 'ask',
+        ...(byId.get(id).cloud ? { cloud: true } : {}),
       })),
       extra: Math.max(0, others.length - shown.length),
       helpers: helpers.map((id) => ({ id, project: projectOf(owner.get(id)), color: colorOf(owner.get(id)) })),
       managers: [...managers.values()],
       // The pet's own session, when its project's manager may come to it.
       own: main?.folder ? { id: mainId, project: projectOf(mainId), asking: main.state === 'ask' } : null,
+      cloud: Boolean(main?.cloud), // the pet's own session runs in the cloud
       projects, // the same list as known when no project is new
     };
   }

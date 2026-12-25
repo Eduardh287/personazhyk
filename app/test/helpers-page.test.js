@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const SCRIPTS = ['pet.js', 'lib/helpers.js', 'lib/manager.js', 'lib/office.js', 'lib/symbols.js', 'helpers.js'];
+const SCRIPTS = ['pet.js', 'lib/helpers.js', 'lib/manager.js', 'lib/office.js', 'lib/symbols.js', 'lib/cloud-art.js', 'helpers.js'];
 const ORANGE = '#E8890C';
 
 function openPage(dpr) {
@@ -21,7 +21,7 @@ function openPage(dpr) {
     beginPath() {}, roundRect: (...args) => { box = args; }, fill: () => painted.push({ pill: true, box }),
   };
   const page = {
-    devicePixelRatio: dpr, innerWidth: 700, innerHeight: 108,
+    devicePixelRatio: dpr, innerWidth: 700, innerHeight: 126,
     petHost: { onCrew: (callback) => { receive = callback; } },
   };
   const context = vm.createContext({

@@ -94,8 +94,12 @@ function projectRow(id) {
     }, canvas);
     return { symbol, canvas, button };
   });
+  const remove = element('button', {
+    className: 'remove', textContent: 'Видалити', ariaLabel: `${id}: видалити`,
+    onclick: () => { say(''); call(host.removeProject(id)); },
+  });
   row.node = element('div', { className: 'project' }, row.dot, element('b', { textContent: id, title: id }), row.name, row.color,
-    element('div', { className: 'symbols' }, ...row.symbols.map((s) => s.button)));
+    element('div', { className: 'symbols' }, ...row.symbols.map((s) => s.button), remove));
   return row;
 }
 
@@ -127,6 +131,22 @@ function renderProjects(projects) {
   }
 }
 
+$('project-add').addEventListener('click', () => {
+  const open = $('project-form').hidden;
+  $('project-form').hidden = !open;
+  $('project-add').ariaExpanded = String(open);
+});
+
+async function addByName() {
+  say('');
+  const answer = await host.set('addProject', $('project-new').value);
+  if (!answer.ok) return say(answer.error, true);
+  $('project-new').value = '';
+  say(answer.value);
+}
+$('project-save').addEventListener('click', addByName);
+$('project-new').addEventListener('keydown', (e) => e.key === 'Enter' && addByName());
+
 const MOODS = { glad: 'радісний', ordinary: 'звичайний', sad: 'сумний' };
 let paintedItems = '';
 
@@ -147,6 +167,13 @@ function renderMemory({ level, xp, next, tasks, passed, failed, mood, items }) {
       if (fresh) render(fresh);
     },
   })));
+}
+
+function cloudText({ listening, heard, problem } = {}) {
+  if (!state.settings.cloud) return '';
+  if (problem) return `ntfy.sh не відповідає: ${problem}`;
+  if (!listening) return 'Жучок зупинений, тому не слухає.';
+  return heard ? `Останній сигнал о ${new Date(heard).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}.` : 'Слухаю, сигналів ще не було.';
 }
 
 function weatherText({ problem, place, temperature }) {
@@ -279,6 +306,9 @@ function render(next) {
   if (document.activeElement !== $('birthday')) $('birthday').value = settings.birthday;
   if (document.activeElement !== $('city')) $('city').value = settings.city;
   $('weather-status').textContent = weatherText(state.weather);
+  $('cloud-status').textContent = cloudText(state.cloud);
+  $('cloudPlugin').disabled = !settings.cloud;
+  $('newChannel').disabled = !settings.cloud;
   renderMemory(state.memory);
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
   $('faceit-hint').textContent = state.platform && state.platform !== 'win32' ? 'Клієнт FACEIT є лише для Windows, тому тут ця галочка нічого не робить.'
@@ -314,7 +344,7 @@ $('feed').addEventListener('click', () => call(host.action('feed')));
 $('play').addEventListener('click', () => call(host.action(state.playing ? 'stopPlay' : 'play')));
 
 $('toggle').addEventListener('click', () => call(host.action(state.pet === 'stopped' ? 'show' : 'stop')));
-for (const id of ['shortcut', 'quit', 'recover', 'connect', 'disconnect', 'restart', 'openMeteo', 'ccBy']) {
+for (const id of ['addFolder', 'shortcut', 'quit', 'recover', 'connect', 'disconnect', 'cloudPlugin', 'newChannel', 'restart', 'openMeteo', 'ccBy']) {
   $(id).addEventListener('click', () => call(host.action(id)));
 }
 for (const button of all('#colors button')) button.addEventListener('click', () => call(host.set('color', button.dataset.color)));

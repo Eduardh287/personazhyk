@@ -6,7 +6,7 @@ const path = require('node:path');
 const { TAIL, PROJECT_HEAD, describe, claudeProject, titleFromTranscript } = require('../hook/hook');
 const { createTracker, OPEN_TTL } = require('../src/lib/states');
 const { SHOWN, shortLabel, createRoster } = require('../src/lib/roster');
-const { REMEMBERED, remember, editProject, paint } = require('../src/lib/projects');
+const { REMEMBERED, remember, addProject, removeProject, editProject, paint } = require('../src/lib/projects');
 const { CLEAR, ENTRY_GAP, stepManager, stepManagers, wrapName, spreadLabels } = require('../src/lib/manager');
 const { SYMBOLS, symbolCells } = require('../src/lib/symbols');
 const { rowLayout } = require('../src/lib/helpers');
@@ -223,6 +223,58 @@ test('a full list of projects never forgets a busy one', () => {
   assert.deepStrictEqual(remember(full, ids).map((p) => p.id), ids); // more busy ones than fit: all kept
   const view = createRoster().update(ids.map((id) => session(id, { folder: id })), [], 'pink', full);
   assert.deepStrictEqual(view.managers.map((m) => [m.name, m.symbol]), ids.slice(0, SHOWN).map((id) => [id, 'star']));
+});
+
+test('a project added by hand is the one that reports itself later, whatever the case', () => {
+  const { list, note } = addProject([], '  Garden\n ');
+  assert.match(note, /додано/);
+  assert.deepStrictEqual(list, [{ id: 'Garden', name: '', color: list[0].color, picked: false, symbol: 'star', added: true }]);
+  assert.strictEqual(remember(list, ['GARDEN']), list);
+  const again = addProject(list, 'garden');
+  assert.ok(again.list === list && /уже є/.test(again.note));
+  for (const bad of ['', ' \n ', null, 5, {}]) assert.throws(() => addProject(list, bad), /назву/);
+  // cut at 60 characters, not UTF-16 units, and no space left at the end: as the hook does
+  for (const long of ['x'.repeat(80), `${'x'.repeat(59)} tail`, '\u{1F33F}'.repeat(80)]) {
+    const sent = describe({ cwd: path.join(dir, long) }, {}).session_folder;
+    assert.strictEqual(addProject([], long).list[0].id, sent);
+    assert.strictEqual(addProject([], sent).list[0].id, sent);
+    assert.ok([...sent].length <= 60 && sent === sent.trim());
+  }
+  assert.strictEqual(editProject(list, { id: 'garden', color: 'red' })[0].added, true);
+  assert.deepStrictEqual(createRoster().update([], [], 'pink', list).managers, []);
+});
+
+test('a project is removed by its id and comes back when Claude works there', () => {
+  const list = remember(addProject([], 'Garden').list, ['Books']);
+  const left = removeProject(list, 'garden');
+  assert.deepStrictEqual(left.map((p) => p.id), ['Books']);
+  assert.deepStrictEqual(remember(left, ['Garden']).map((p) => p.id), ['Books', 'Garden']);
+  for (const bad of ['none', null, 5]) assert.throws(() => removeProject(list, bad));
+});
+
+test('a project added by hand is never pushed out, and a full list says so', () => {
+  let { list } = addProject([], 'Garden');
+  for (let i = 0; i < REMEMBERED + 5; i += 1) list = remember(list, [`p${i}`]);
+  assert.deepStrictEqual([list.length, list[0].id], [REMEMBERED, 'Garden']);
+  list = addProject(list, 'Books').list; // an automatic one makes room
+  assert.deepStrictEqual([list.length, list.at(-1).id], [REMEMBERED, 'Books']);
+  let full = [];
+  for (let i = 0; i < REMEMBERED; i += 1) full = addProject(full, `a${i}`).list;
+  assert.throws(() => addProject(full, 'more'), /повний/);
+  const busy = remember(full, ['work']); // a busy one still gets in, and pushes nothing out
+  assert.deepStrictEqual(busy.map((p) => p.id), [...full.map((p) => p.id), 'work']);
+  const half = remember(full.slice(1), ['work']);
+  assert.throws(() => addProject(half, 'more', ['work']), /повний/);
+  // no error names a project: errors go to the log
+  assert.throws(() => addProject(busy, 'work'), (err) => /повний/.test(err.message) && !err.message.includes('work'));
+  assert.throws(() => removeProject(busy, 'Garden'), (err) => !err.message.includes('Garden'));
+});
+
+test('a project seen already and then added by hand is kept from then on', () => {
+  const seen = editProject(remember([], ['Garden']), { id: 'Garden', name: 'mine' });
+  const { list, note } = addProject(seen, 'garden');
+  assert.deepStrictEqual(list, [{ ...seen[0], added: true }]);
+  assert.match(note, /уже був у списку/);
 });
 
 test('labels move apart and stay inside their room', () => {

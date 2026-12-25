@@ -160,7 +160,7 @@ test('there is no FACEIT to look for outside Windows', async () => {
 });
 
 test('other systems get no watcher, and no error', () => {
-  const watcher = startWatcher({ platform: 'darwin' });
+  const watcher = startWatcher({ platform: 'freebsd' });
   assert.strictEqual(watcher.status(), null);
   watcher.stop();
 });

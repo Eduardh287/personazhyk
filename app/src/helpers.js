@@ -3,6 +3,7 @@ const { SEAT, BADGE, BOSS, deskSpot, helperSpot, officeRoom, progress, gone, bub
 const { LABEL, wrapName, spreadLabels } = window.Manager;
 const { stepOffice } = window.Office;
 const { symbolCells } = window.Symbols;
+const { cloudRects, STEP, HEIGHT } = window.CloudArt;
 
 const NAME_LINE = 11; // CSS px: each further line of the name over a manager
 const NAME_FONT = 10;
@@ -136,11 +137,17 @@ function build(now) {
       const turn = desk.asking ? Math.min(2, Math.floor((now - desk.askedAt) / 250)) : 0;
       addScene(ops, { scene: desk.asking ? 'ask' : 'work', t: t + desk.seat * 3, tick: tick + desk.seat * 3, turn, blink: (tick + desk.seat * 5) % 17 === 0, color: desk.color }, inset, bottom, 3);
       if (turn === 2) questions.push({ left: inset, t: t + desk.seat * 3 });
+      if (desk.cloud) {
+        const middle = inset + (9 - GRIDS.work.x) * full;
+        for (const [cx, cy, w, cellsHigh, color] of cloudRects(now + desk.seat * 3 * STEP)) {
+          ops.push([middle + px(cx), bottom + px(cy), px(cx + w) - px(cx), px(cy + cellsHigh) - px(cy), color]);
+        }
+      }
     } else {
       busy = true;
       addScene(ops, walking(tick, desk.color), x + Math.round((px(deskWidth) - GRIDS.stand.w * full) / 2), bottom, 3);
     }
-    addLabel(labels, desk.label, x + px(deskWidth / 2), bottom - GRIDS.work.h * full - px(30)); // clear of the managers' names
+    addLabel(labels, desk.label, x + px(deskWidth / 2), desk.cloud ? bottom - px(HEIGHT + 16) : bottom - GRIDS.work.h * full - px(30)); // clear of the managers' names
   }
   if (message.extra > 0) addLabel(labels, `+${message.extra}`, px(place('+', message.badge) + BADGE / 2), bottom - px(34));
 

@@ -9,7 +9,7 @@
   const LEAD = 40; // before the first desk, so that its manager is not behind the pet
   const TABLE_ROOM = 200; // past the row, for a manager's table, a talk or a visit
   const BADGE = 30; // the «+N» after the desks
-  const TALL = 108; // the window: a full size desk with its label above
+  const TALL = 126; // the window: a full size desk with the cloud of a cloud session and its label above
   const SPEED = 0.12; // px per ms
   const ASIDE = 40; // past the pet's edge: the middle of the manager that comes to the pet
   const BOSS = { left: 21, mid: 36, right: 93, room: 116 }; // the manager's picture (with its bubble) around its position, the widest name (LABEL)

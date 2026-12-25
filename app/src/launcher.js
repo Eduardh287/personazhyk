@@ -4,10 +4,14 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { describe } = require('../hook/hook');
 const hooks = require('../hook/install');
+const { pluginZip } = require('./lib/cloud-plugin');
 const { readAutostart } = require('./lib/autostart');
 const { findNode } = require('./lib/programs');
+const { findProject } = require('./lib/projects');
 const desktopFiles = require('./lib/platform/desktop');
+const macFiles = require('./lib/platform/mac');
 const { RUN_AS_NODE, hookRuntime } = require('./lib/platform/hook-runtime');
 const { isFestive } = require('./lib/schedule');
 const { icoFromPng, shortcutSpec } = require('./lib/shortcut');
@@ -22,7 +26,7 @@ const LINKS = {
 
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
 
-function createLauncher({ appDir, settings, schedule, status, change, memory, weather, setSchedule, setStopped, playPreview, mouse, logError, about, linuxNotice, recoverPet }) {
+function createLauncher({ appDir, settings, schedule, status, change, memory, weather, cloud, setSchedule, setStopped, playPreview, mouse, logError, about, linuxNotice, recoverPet }) {
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
@@ -44,17 +48,18 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
   const pending = () => (unfinished(appDir) ? { finishOnRestart: true } : installed);
 
   function snapshot() {
-    const { color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, faceitProcesses, wear, city, weather: ask } = settings();
+    const { color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, faceitProcesses, wear, city, weather: ask, cloud: listen } = settings();
     return {
       ...status(),
       platform: process.platform,
       settings: {
-        color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, wear, city, weather: ask,
+        color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, wear, city, weather: ask, cloud: listen,
         autostart: readAutostart(app, process.execPath, appDir),
       },
       faceitProcesses,
       memory: memory(),
       weather: weather(),
+      cloud: cloud(),
       festive: isFestive(new Date()),
       schedule: schedule(),
       hooks: claude(),
@@ -86,6 +91,16 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
     + 'файл буде переформатовано.';
 
   const ACTIONS = {
+    async addFolder() {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        title: 'Тека проєкту', properties: ['openDirectory'],
+      });
+      if (canceled || !filePaths[0]) return '';
+      // The name the hook would send for a session in this folder; the path is not kept.
+      const name = describe({ cwd: filePaths[0] }, {}).session_folder;
+      if (!name) throw new Error('З цієї теки назву проєкту не отримати. Виберіть іншу.');
+      return change('addProject', name);
+    },
     openMeteo: () => shell.openExternal(LINKS.openMeteo),
     ccBy: () => shell.openExternal(LINKS.ccBy),
     stop: () => setStopped(true),
@@ -106,6 +121,10 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
         const files = desktopFiles.writeShortcut({ desktop: app.getPath('desktop'), execPath: process.execPath, appDir, icon: png });
         return `Ярлик створено в меню програм і на робочому столі (${files.length} файли). Якщо значок на столі не запускається, натисніть на ньому праву кнопку й дозвольте запуск.`;
       }
+      if (process.platform === 'darwin') {
+        const file = macFiles.writeShortcut({ desktop: app.getPath('desktop'), execPath: process.execPath, appDir });
+        return `Ярлик створено: ${file}`;
+      }
       if (process.platform !== 'win32') throw new Error('На цій системі ярлик ще не підтримується.');
       const icon = path.join(app.getPath('userData'), 'pet.ico');
       fs.writeFileSync(icon, icoFromPng(trayIcon(settings().color, 144, 1).toPNG(), 144));
@@ -114,7 +133,27 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
       if (!shell.writeShortcutLink(spec.file, operation, spec.options)) throw new Error('Не вдалося створити ярлик.');
       return `Ярлик створено: ${spec.file}`;
     },
+    async newChannel() {
+      if (!await ask('Новий канал', 'Замінити секретну назву каналу?', 'Старий плагін у вашому акаунті перестане працювати з жучком: збережіть і завантажте новий.')) return '';
+      change('cloudChannel', true);
+      return 'Канал замінено. Збережіть плагін і завантажте його замість старого.';
+    },
+    async cloudPlugin() {
+      const { cloud: on, cloudChannel } = settings();
+      if (!on || !cloudChannel) throw new Error('Спершу ввімкніть «Показувати хмарні сесії».');
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: 'Плагін для хмари',
+        defaultPath: path.join(app.getPath('downloads'), 'zhuchok-hmara.zip'),
+        filters: [{ name: 'zip', extensions: ['zip'] }],
+      });
+      if (canceled || !filePath) return '';
+      fs.writeFileSync(filePath, pluginZip(cloudChannel), { mode: 0o600 });
+      return `Збережено: ${filePath}. У файлі є секретна назва каналу: нікому його не передавайте.`;
+    },
     async connect() {
+      if (process.platform === 'darwin' && macFiles.passing(process.execPath)) {
+        throw new Error('Програма запущена з тимчасового місця. Встановіть її через install.command і підключіть ще раз.');
+      }
       const node = hookRuntime();
       if (!node) {
         throw new Error(process.platform === 'win32'
@@ -194,6 +233,13 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
   // Not through handle(): that would send the whole state back every time.
   ipcMain.handle('launcher:about', (e) => (fromLauncher(e) ? about(claude().state) : null));
   handle('launcher:set', (key, value) => change(key, value));
+  handle('launcher:removeProject', async (id) => {
+    const project = typeof id === 'string' ? findProject(settings().projects, id) : undefined;
+    if (!project) throw new Error('unknown project');
+    const sure = await ask('Видалити', `Видалити проєкт «${project.name || project.id}» зі списку?`,
+      'Його назва, колір і позначка забудуться, теки й файли не зміняться. Якщо в цьому проєкті зараз працює сесія, він з\'явиться знову одразу; інакше, коли Claude знову там працюватиме.');
+    if (sure) change('removeProject', project.id);
+  });
   handle('launcher:schedule', (data) => setSchedule(data));
   handle('launcher:preview', (scene) => playPreview(scene));
   handle('launcher:action', async (name) => {
@@ -209,6 +255,8 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
 
   // tab: the section to show, or nothing for the one already there.
   function open(tab) {
+    // An app without a Dock icon is not brought to the front by opening a window.
+    if (process.platform === 'darwin') app.focus({ steal: true });
     if (win) {
       if (win.isMinimized()) win.restore();
       win.show();

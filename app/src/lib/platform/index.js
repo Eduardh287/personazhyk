@@ -22,8 +22,10 @@ function backend({ argv = process.argv, env = process.env, platform = process.pl
   return env.DISPLAY && argv.includes(X11_SWITCH) ? 'xwayland' : 'wayland';
 }
 
-// screenToDipRect exists on Windows only. X11 has one scale factor for all monitors.
-function toDip(screen, rect) {
+// screenToDipRect exists on Windows only. X11 has one scale factor for all monitors. macOS reports
+// windows in points, which are Electron's units already.
+function toDip(screen, rect, platform = process.platform) {
+  if (platform === 'darwin') return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
   if (typeof screen.screenToDipRect === 'function') return screen.screenToDipRect(null, rect);
   const scale = screen.getPrimaryDisplay().scaleFactor || 1;
   return {

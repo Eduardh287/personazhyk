@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { findTool } = require('../programs');
 const { backend } = require('.');
+const { passing } = require('./mac');
 
 const ERROR_LINES = 4;
 const LINE_MAX = 150;
@@ -104,13 +105,15 @@ function collect({
   platform = process.platform, env = process.env, argv = process.argv, arch = process.arch,
   kernel = os.release(), home = os.homedir(), user = userName(), read = (f) => fs.readFileSync(f, 'utf8'),
   exists = fs.existsSync, commit = commitOf(appDir, read), placement = null,
+  systemVersion = process.getSystemVersion?.(), cpu = os.cpus()[0]?.model, execPath = process.execPath,
 }) {
   const linux = platform === 'linux';
+  const mac = platform === 'darwin';
   const claude = findTool('claude', { env, exists, platform, home })
     ?? [path.join(home, '.claude', 'local', 'claude')].find((f) => exists(f));
   const folder = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   const rows = [
-    ['Система', linux ? distroName(read) : `${platform} ${kernel}`],
+    ['Система', linux ? distroName(read) : mac ? `macOS ${systemVersion ?? '?'}` : `${platform} ${kernel}`],
     ['Ядро, архітектура', `${kernel}, ${arch}`],
     ['Сесія', linux ? env.XDG_SESSION_TYPE || (env.WAYLAND_DISPLAY ? 'wayland' : env.DISPLAY ? 'x11' : 'невідомо') : '-'],
     ['Вікна жучка', BACKENDS[backend({ argv, env, platform })]],
@@ -134,6 +137,14 @@ function collect({
       const unseen = watcher?.hyprland ? '' : 'жучок бачить лише вікна XWayland, на вікна не застрибує, ';
       rows.push(['Обмеження Wayland', `${unseen}прозорі краї вікна жучка ловлять кліки`]);
     }
+  } else if (mac) {
+    rows.push(['Процесор', `${cpu ?? '?'}; збірка ${arch}`]);
+    rows.push(['Стеження', watcher
+      ? `працює: вікон ${watcher.windows}, відео ${watcher.players}, звітів ${watcher.reports}`
+      : `не працює (жучок: ${petState})`]);
+    if (watcher?.lastError) rows.push(['Помилка стеження', redact(watcher.lastError, { home, user }).slice(0, LINE_MAX)]);
+    rows.push(['Обмеження macOS', 'дозволи не потрібні; музика не розпізнається']);
+    if (passing(execPath)) rows.push(['Увага', 'Програма запущена з тимчасового місця: встановіть її через install.command.']);
   } else rows.push(['Стеження', 'на цій системі ще не реалізоване']);
   let errors = [];
   try {

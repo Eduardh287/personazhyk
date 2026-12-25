@@ -6,6 +6,8 @@ const WORK_TTL = 30 * 60 * 1000;
 const ASK_TTL = 60 * 60 * 1000;
 // An open session that says nothing for this long is taken as closed.
 const OPEN_TTL = 12 * 60 * 60 * 1000;
+// Cloud signals come over a public service: only so many sessions of theirs are followed at once.
+const CLOUD_MOST = 8;
 
 function createTracker() {
   // session_id -> { notice: time of a "needs you" notification or null, actors: Map,
@@ -25,9 +27,11 @@ function createTracker() {
       heard.delete(id);
       return;
     }
+    if (event.cloud === true && !sessions.has(id) && [...sessions.values()].filter((s) => s.cloud).length >= CLOUD_MOST) return;
     heard.set(id, now);
     const session = sessions.get(id) ?? { notice: null, actors: new Map(), since: now };
     sessions.set(id, session);
+    if (event.cloud === true) session.cloud = true;
     // An event without a title (an older hook) keeps the one already known.
     // A title Claude Code made up never replaces the user's own.
     const made = event.session_title_source === 'ai';
@@ -94,7 +98,7 @@ function createTracker() {
     prune(now);
     return [...sessions]
       .map(([id, s]) => ({
-        id, state: stateOf(s), since: s.since, title: s.title, folder: s.folder,
+        id, state: stateOf(s), since: s.since, title: s.title, folder: s.folder, ...(s.cloud ? { cloud: true } : {}),
         helpers: [...s.actors].filter(([, a]) => a.started !== undefined && !a.paused).map(([key]) => key),
       }))
       .filter((s) => s.state !== 'idle')
@@ -117,7 +121,16 @@ function createTracker() {
     return new Set(heard.keys());
   }
 
-  return { apply, state, active, helpers, alive };
+  // The cloud was switched off: nothing more will be heard of its sessions.
+  function dropCloud() {
+    for (const [id, session] of sessions) {
+      if (!session.cloud) continue;
+      sessions.delete(id);
+      heard.delete(id);
+    }
+  }
+
+  return { apply, state, active, helpers, alive, dropCloud };
 }
 
-module.exports = { createTracker, WORK_TTL, ASK_TTL, OPEN_TTL };
+module.exports = { createTracker, CLOUD_MOST, WORK_TTL, ASK_TTL, OPEN_TTL };
