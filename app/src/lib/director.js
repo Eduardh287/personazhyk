@@ -1,5 +1,7 @@
 // Where the pet should be and which watching scene it shows.
 
+const { areaIndex } = require('./motion');
+
 // mode: 'home' (where the user put it), 'away' (watching from another screen),
 // 'corner' (pushed into a corner) or 'hidden'. full: [boolean] per screen.
 function placement({ home, watching, full, hideOnFullscreen }) {
@@ -28,11 +30,20 @@ function corner(area, size, watched) {
   };
 }
 
+// The place itself: the home box, or a corner of the screen it has gone to. hidden: nowhere.
+function standing({ home, size, areas, watching, full, hideOnFullscreen }) {
+  const on = areaIndex(home, size, areas);
+  const { mode, screen } = placement({ home: on, watching, full, hideOnFullscreen });
+  const stays = screen === on && (mode === 'home' || mode === 'away');
+  return { spot: stays ? home : corner(areas[screen], size, watching && areas[watching.screen]), hidden: mode === 'hidden' };
+}
+
 const MINUTE = 60 * 1000;
 const BREAK_AFTER = 120 * MINUTE;
 
 // elapsed: ms since the video or game started.
-function watchScene(kind, elapsed) {
+// dozeAfter: of the character, ms of a video before it dozes.
+function watchScene(kind, elapsed, dozeAfter = 20 * MINUTE) {
   if (kind === 'game') {
     if (elapsed >= BREAK_AFTER) {
       const late = elapsed - BREAK_AFTER;
@@ -42,7 +53,7 @@ function watchScene(kind, elapsed) {
   }
   const phase = elapsed % (4 * MINUTE);
   if (phase >= 150 * 1000 && phase < 160 * 1000) return 'hide';
-  return elapsed >= 20 * MINUTE && phase >= 3 * MINUTE ? 'doze' : 'film';
+  return elapsed >= dozeAfter && phase >= 3 * MINUTE ? 'doze' : 'film';
 }
 
-module.exports = { BREAK_AFTER, placement, corner, watchScene };
+module.exports = { standing, BREAK_AFTER, placement, corner, watchScene };

@@ -8,9 +8,11 @@ const { cleanName, loadSettings, saveSettings } = require('../src/lib/settings')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-test-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-const extra = { color: 'purple', name: '', projects: [], browserMedia: 'video', sound: true, faceit: true, reactions: true, faceitProcesses: ['FACEIT.exe'], flower: { stage: 0, day: '' }, birthday: '',
+const extra = { color: 'purple', name: '', projects: [], browserMedia: 'video', sound: true, faceit: true, reactions: true, faceitProcesses: ['FACEIT.exe'], character: 'normal', tourSeen: false, flower: { stage: 0, day: '' }, birthday: '',
   family: { seen: '', days: 0, ill: '', friday: '', trip: false },
-  memory: { xp: 0, level: 1, mood: 40, moodAt: 0, day: '', tasks: 0, passed: 0, failed: 0, summed: '' }, wear: '', weather: false, city: '', cloud: false, cloudChannel: '' };
+  memory: { xp: 0, level: 1, mood: 40, moodAt: 0, day: '', tasks: 0, passed: 0, failed: 0, summed: '', projects: {} }, outfit: { head: '', eyes: '', neck: '' }, weather: false, city: '', cloud: false, cloudChannel: '',
+  compact: true, workPrograms: require('../src/lib/compact').WORK_DEFAULTS, spots: {}, clicks: {},
+  versionCheck: true, versionFound: { at: 0, from: '', latest: '', news: [], delivered: false, arrived: null, hand: true }, dnd: 0, themes: true };
 const defaults = { x: null, y: null, hideOnFullscreen: true, calm: false, ...extra };
 const file = (name, text) => {
   const full = path.join(dir, name);
@@ -37,8 +39,10 @@ test('saved settings load back', () => {
     color: 'teal', name: 'Боря', projects: [{ id: 'app', name: 'Мій', color: 'red', picked: true, symbol: 'moon' }], browserMedia: 'video', sound: false, faceit: false, reactions: false, faceitProcesses: ['Other.exe'],
     flower: { stage: 2, day: '2026-5-3' }, birthday: '01.01',
     family: { seen: '2026-05-03', days: 9, ill: '2026-06-01', friday: '2026-05-01', trip: true },
-    memory: { xp: 6, level: 2, mood: 55, moodAt: 9, day: '2026-05-03', tasks: 1, passed: 2, failed: 3, summed: '2026-05-02' },
-    wear: 'bow', weather: true, city: 'Київ', cloud: true, cloudChannel: `zhuchok-${'0a'.repeat(20)}`,
+    memory: { xp: 6, level: 2, mood: 55, moodAt: 9, day: '2026-05-03', tasks: 1, passed: 2, failed: 3, summed: '2026-05-02', projects: { app: 1 } },
+    character: 'sleepy', tourSeen: true, outfit: { head: 'bow', eyes: '', neck: 'scarf' }, weather: true, city: 'Київ', cloud: true, cloudChannel: `zhuchok-${'0a'.repeat(20)}`,
+    compact: false, workPrograms: { ...require('../src/lib/compact').WORK_DEFAULTS, telegram: true, vscode: false }, spots: { code: { x: 10, y: 20 } }, clicks: { code: false, '*desktop': true },
+    versionCheck: false, versionFound: { at: 5, from: 'abc1234', latest: 'b'.repeat(40), news: ['Нова шапка'], delivered: true, arrived: null, hand: true }, dnd: -1, themes: false,
   };
   saveSettings(full, settings);
   assert.deepStrictEqual(loadSettings(full), settings);
@@ -72,7 +76,7 @@ test('a birthday is read back as day and month, and a wrong one is none', () => 
 test('a thing not yet unlocked is not worn, and odd memory or weather values are dropped', () => {
   const full = file('wear.json', '{"wear": "crown", "weather": "yes", "city": 5, "memory": {"xp": -3, "mood": "high", "day": "today"}}');
   assert.deepStrictEqual(loadSettings(full), defaults);
-  assert.strictEqual(loadSettings(file('wear.json', '{"wear": "bow", "memory": {"xp": 5}}')).wear, 'bow');
+  assert.deepStrictEqual(loadSettings(file('wear.json', '{"wear": "bow", "memory": {"xp": 5}}')).outfit, { head: 'bow', eyes: '', neck: '' });
 });
 
 test('a name is one short clean line', () => {

@@ -68,11 +68,11 @@ function createWatcher() {
   function detect(report, list, browser) {
     const { screens = [], fg = {}, display = false } = report;
     if (isGame(fg.exe, list) && screens[fg.screen]) {
-      return { kind: 'game', screen: fg.screen, window: screens[fg.screen].cover };
+      return { kind: 'game', screen: fg.screen, window: screens[fg.screen].cover, exe: fg.exe };
     }
     // Alt-tabbed away from a game whose window still fills its screen.
     if (session?.kind === 'game' && screens[session.screen]?.full && screens[session.screen].cover === session.window) {
-      return { kind: 'game', screen: session.screen, window: session.window };
+      return { kind: 'game', screen: session.screen, window: session.window, exe: session.exe };
     }
 
     const apps = videoApps(report, browser);
@@ -135,8 +135,11 @@ function createWatcher() {
   // ms until evidence seen now is enough, or null. The pet looks again then.
   const due = (now) => (pending ? Math.max(0, pending.since + START[pending.kind] - now) : null);
 
+  // The exe of the game that is on, or null: it tells the genre.
+  const game = () => (session?.kind === 'game' ? session.exe : null);
+
   // music: is something playing that is only sound?
-  return { update, due, music: () => music };
+  return { update, due, game, music: () => music };
 }
 
 // The user's own list of games. Created on first start, never overwritten.

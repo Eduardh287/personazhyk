@@ -61,3 +61,14 @@ test('a film has popcorn, hiding and, later, dozing', () => {
 test('a video in a window keeps the pet on its screen when the other one is taken', () => {
   assert.deepStrictEqual(place({ watching: { kind: 'video', screen: 0 }, full: [false, true] }), { mode: 'corner', screen: 0 });
 });
+
+test('the place under «Не турбувати» leaves a fullscreen screen as the pet would', () => {
+  const { standing } = require('../src/lib/director');
+  const areas = [{ x: 0, y: 0, width: 1000, height: 800 }, { x: 1000, y: 0, width: 1000, height: 800 }];
+  const ask = (more) => standing({ home: { x: 100, y: 700 }, size: { width: 54, height: 51 }, areas, watching: null, full: [false, false], hideOnFullscreen: true, ...more });
+  assert.deepStrictEqual(ask({}), { spot: { x: 100, y: 700 }, hidden: false });
+  assert.ok(ask({ full: [true, false] }).spot.x >= 1000);
+  const game = ask({ full: [true, false], watching: { kind: 'game', screen: 0 }, hideOnFullscreen: false });
+  assert.ok(game.spot.x >= 1000 && !game.hidden);
+  assert.ok(ask({ full: [true, true] }).hidden);
+});

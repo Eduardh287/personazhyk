@@ -1,5 +1,5 @@
 // The settings window. Its page can only ask for the few things listed here.
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,10 +10,12 @@ const { pluginZip } = require('./lib/cloud-plugin');
 const { readAutostart } = require('./lib/autostart');
 const { findNode } = require('./lib/programs');
 const { findProject } = require('./lib/projects');
+const { workList } = require('./lib/compact');
 const desktopFiles = require('./lib/platform/desktop');
 const macFiles = require('./lib/platform/mac');
 const { RUN_AS_NODE, hookRuntime } = require('./lib/platform/hook-runtime');
 const { isFestive } = require('./lib/schedule');
+const { costumeAt } = require('./lib/themes');
 const { icoFromPng, shortcutSpec } = require('./lib/shortcut');
 const { MESSAGES, createUpdater, unfinished } = require('./lib/update');
 const { trayIcon } = require('./tray-icon');
@@ -26,13 +28,14 @@ const LINKS = {
 
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
 
-function createLauncher({ appDir, settings, schedule, status, change, memory, weather, cloud, setSchedule, setStopped, playPreview, mouse, logError, about, linuxNotice, recoverPet }) {
+function createLauncher({ appDir, settings, schedule, status, change, memory, weather, cloud, setSchedule, setStopped, playPreview, mouse, logError, about, report, linuxNotice, recoverPet, resetSpots, newVersion, replayTour }) {
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
   let applying = false;
   let busy = false;
   let lastStatus = '';
+  let shownReport = ''; // the error report as the page shows it: exactly that is copied
   const script = path.join(appDir, 'hook', 'hook.js');
 
   function claude() {
@@ -48,19 +51,22 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
   const pending = () => (unfinished(appDir) ? { finishOnRestart: true } : installed);
 
   function snapshot() {
-    const { color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, faceitProcesses, wear, city, weather: ask, cloud: listen } = settings();
+    const { themes, color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, compact, versionCheck, faceitProcesses, outfit, city, weather: ask, cloud: listen, character } = settings();
     return {
       ...status(),
       platform: process.platform,
       settings: {
-        color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, wear, city, weather: ask, cloud: listen,
+        themes, color, name, birthday, projects, browserMedia, sound, faceit, reactions, calm, hideOnFullscreen, compact, versionCheck, outfit, city, weather: ask, cloud: listen, character,
         autostart: readAutostart(app, process.execPath, appDir),
       },
       faceitProcesses,
+      work: workList(settings()),
+      newVersion: newVersion(),
       memory: memory(),
       weather: weather(),
       cloud: cloud(),
       festive: isFestive(new Date()),
+      costume: themes ? costumeAt(new Date()) : '',
       schedule: schedule(),
       hooks: claude(),
       update: applying ? null : pending(), // mid-install it is not "unfinished" yet
@@ -101,6 +107,12 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
       if (!name) throw new Error('З цієї теки назву проєкту не отримати. Виберіть іншу.');
       return change('addProject', name);
     },
+    tour: () => replayTour(),
+    copyReport() {
+      if (!shownReport) throw new Error('Спершу натисніть «Повідомити про помилку».');
+      clipboard.writeText(shownReport);
+      return 'Скопійовано. Вставте в повідомлення й надішліть самі.';
+    },
     openMeteo: () => shell.openExternal(LINKS.openMeteo),
     ccBy: () => shell.openExternal(LINKS.ccBy),
     stop: () => setStopped(true),
@@ -109,6 +121,10 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
     feed: () => mouse('feed'),
     play: () => mouse('play'),
     stopPlay: () => mouse('stop'),
+    resetSpots() {
+      resetSpots();
+      return 'Місця й вибір кліками забуто.';
+    },
     recover() {
       if (process.platform !== 'linux') throw new Error('unknown action');
       recoverPet();
@@ -232,6 +248,11 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
   handle('launcher:get', () => snapshot());
   // Not through handle(): that would send the whole state back every time.
   ipcMain.handle('launcher:about', (e) => (fromLauncher(e) ? about(claude().state) : null));
+  // Only made and shown: nothing is sent anywhere.
+  handle('launcher:report', () => {
+    shownReport = report(claude().state);
+    return { text: shownReport };
+  });
   handle('launcher:set', (key, value) => change(key, value));
   handle('launcher:removeProject', async (id) => {
     const project = typeof id === 'string' ? findProject(settings().projects, id) : undefined;

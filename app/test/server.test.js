@@ -69,7 +69,7 @@ test('only the known fields are accepted', async () => {
 function runHook(script, serverFile, input) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['-e', WRAPPER, script], {
-      env: { ...process.env, PERSONAZHYK_SERVER_FILE: serverFile, CLAUDE_PROJECT_DIR: '' },
+      env: { ...process.env, PERSONAZHYK_SERVER_FILE: serverFile, CLAUDE_PROJECT_DIR: '', CLAUDE_CODE_ENTRYPOINT: '' },
     });
     let output = '';
     child.stdout.on('data', (d) => { output += d; });

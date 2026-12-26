@@ -17,7 +17,7 @@ function drawPets() {
     canvas.width = grid.w * scale;
     canvas.height = grid.h * scale;
     const ctx = canvas.getContext('2d');
-    const frame = { color: state.settings.color, wear: state.settings.wear, festive: state.festive, tick, dy: Math.floor(tick / 3) % 2 ? -0.5 : 0, blink: tick % 12 === 11 };
+    const frame = { color: state.settings.color, outfit: state.settings.outfit, costume: state.costume, festive: state.festive, tick, dy: Math.floor(tick / 3) % 2 ? -0.5 : 0, blink: tick % 12 === 11 };
     for (const [x, y, w, h, color] of petRects(frame)) {
       ctx.fillStyle = color;
       ctx.fillRect((x - grid.x) * scale, (y - grid.y) * scale, w * scale, h * scale);
@@ -47,6 +47,7 @@ const PET = {
   stopped: 'Жучка зупинено: він схований і нічого не відстежує.',
   faceit: 'Пауза: запущено FACEIT. Жучок схований і нічого не відстежує.',
   fullscreen: 'Жучок сховався: зараз щось на весь екран.',
+  dnd: '«Не турбувати»: жучок схований і мовчить, лише «?», коли Claude чекає.',
 };
 const CLAUDE = { ask: 'Claude чекає на вас.', work: 'Claude працює.', idle: 'Claude вільний.' };
 const HOOKS = {
@@ -147,26 +148,31 @@ async function addByName() {
 $('project-save').addEventListener('click', addByName);
 $('project-new').addEventListener('keydown', (e) => e.key === 'Enter' && addByName());
 
+const SLOT_TITLES = { head: 'Голова', eyes: 'Очі', neck: 'Шия' };
 const MOODS = { glad: 'радісний', ordinary: 'звичайний', sad: 'сумний' };
 let paintedItems = '';
 
 function renderMemory({ level, xp, next, tasks, passed, failed, mood, items }) {
   $('level').textContent = `Рівень ${level}. Задач виконано: ${xp}${next === null ? '' : `, до наступного рівня ще ${next - xp}`}.`;
   $('mood').textContent = `Настрій: ${MOODS[mood]}. Сьогодні задач: ${tasks}, тести пройшли ${passed}, впали ${failed}.`;
-  const { wear } = state.settings;
-  const look = JSON.stringify([wear, items.map((item) => item.open)]);
+  const { outfit = {} } = state.settings;
+  const look = JSON.stringify([outfit, items.map((item) => item.open)]);
   if (look === paintedItems) return; // rebuilding would take the focus
   paintedItems = look;
-  $('items').replaceChildren(...[{ id: '', title: 'Нічого', open: true }, ...items].map((item) => element('button', {
-    textContent: item.open ? item.title : `${item.title} (з рівня ${item.level})`,
-    disabled: !item.open,
-    ariaPressed: String(item.id === wear),
-    onclick: async () => {
-      await call(host.set('wear', item.id));
-      const fresh = await call(host.get());
-      if (fresh) render(fresh);
-    },
-  })));
+  $('items').replaceChildren(...Object.entries(SLOT_TITLES).flatMap(([slot, title]) => [
+    element('h3', { textContent: title }),
+    element('div', { className: 'buttons' }, ...[{ id: '', title: 'Нічого', open: true }, ...items.filter((item) => item.slot === slot)]
+      .map((item) => element('button', {
+        textContent: item.open ? item.title : `${item.title} (з рівня ${item.level})`,
+        disabled: !item.open,
+        ariaPressed: String(item.id === (outfit[slot] ?? '')),
+        onclick: async () => {
+          await call(host.set('wear', { slot, id: item.id }));
+          const fresh = await call(host.get());
+          if (fresh) render(fresh);
+        },
+      }))),
+  ]));
 }
 
 function cloudText({ listening, heard, problem } = {}) {
@@ -267,16 +273,29 @@ function renderHours(schedule) {
   }));
 }
 
+// Built once, then only ticked: rebuilding would take the focus from the owner.
+const workBoxes = new Map(); // id -> its checkbox
+function renderWork(programs = [], enabled) {
+  for (const { id, label, on } of programs) {
+    let box = workBoxes.get(id);
+    if (!box) {
+      box = element('input', { type: 'checkbox', onchange: () => call(host.set('workProgram', { id, on: box.checked })) });
+      workBoxes.set(id, box);
+      $('work-programs').append(element('label', {}, box, label));
+    }
+    box.checked = on;
+    box.disabled = !enabled;
+  }
+}
+
 // Wording that names Windows, for other systems.
 let adapted = false;
 function adapt(platform) {
   if (adapted || !platform || platform === 'win32') return;
   adapted = true;
-  $('about-tab').hidden = false;
   const autostart = document.querySelector('input[data-key="autostart"]');
   autostart.parentElement.lastChild.textContent = 'Запускати разом із системою';
   document.querySelector('input[data-key="faceit"]').disabled = true;
-  showAbout();
 }
 
 async function showAbout() {
@@ -287,7 +306,16 @@ async function showAbout() {
     element('tr', {}, element('td', { textContent: label }), element('td', { textContent: value }))));
   $('about-errors').textContent = info.errors.join('\n') || 'немає';
 }
-setInterval(() => adapted && showAbout(), 3000);
+setInterval(showAbout, 3000); // only while its tab is open
+
+$('report').addEventListener('click', async () => {
+  say('');
+  const made = await call(host.report());
+  if (!made) return;
+  $('report-text').value = made.text;
+  $('report-box').hidden = false;
+});
+$('copy-report').addEventListener('click', () => call(host.action('copyReport')));
 
 function render(next) {
   state = next;
@@ -301,6 +329,8 @@ function render(next) {
   $('preview-name').textContent = settings.name;
   $('preview-name').hidden = !settings.name;
   for (const button of all('#colors button')) button.ariaPressed = String(button.dataset.color === settings.color);
+  for (const button of all('#dnd button')) button.ariaPressed = String(button.dataset.dnd === state.dnd);
+  for (const button of all('#character button')) button.ariaPressed = String(button.dataset.character === settings.character);
   for (const button of all('#browser button')) button.ariaPressed = String(button.dataset.browser === settings.browserMedia);
   if (document.activeElement !== $('name')) $('name').value = settings.name;
   if (document.activeElement !== $('birthday')) $('birthday').value = settings.birthday;
@@ -313,6 +343,10 @@ function render(next) {
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
   $('faceit-hint').textContent = state.platform && state.platform !== 'win32' ? 'Клієнт FACEIT є лише для Windows, тому тут ця галочка нічого не робить.'
     : `Поки запущено ${state.faceitProcesses.join(', ')}, жучок схований і не стежить за вікнами та курсором. Якщо FACEIT лишається в треї після закриття, вийдіть із нього повністю.`;
+  $('newer').hidden = !state.newVersion;
+  $('newer').textContent = state.newVersion === 'archive' ? 'Є нова версія. Ця копія з архіву: зберіть чи завантажте новий архів і замініть теку.'
+    : 'Є нова версія. Натисніть «Перевірити оновлення», щоб побачити, що змінилось.';
+  renderWork(state.work, settings.compact);
   renderHours(state.schedule);
   renderProjects(settings.projects ?? []); // right after an update the old app sends none
   renderAnimations();
@@ -344,10 +378,12 @@ $('feed').addEventListener('click', () => call(host.action('feed')));
 $('play').addEventListener('click', () => call(host.action(state.playing ? 'stopPlay' : 'play')));
 
 $('toggle').addEventListener('click', () => call(host.action(state.pet === 'stopped' ? 'show' : 'stop')));
-for (const id of ['addFolder', 'shortcut', 'quit', 'recover', 'connect', 'disconnect', 'cloudPlugin', 'newChannel', 'restart', 'openMeteo', 'ccBy']) {
+for (const id of ['addFolder', 'tour', 'shortcut', 'quit', 'recover', 'connect', 'disconnect', 'cloudPlugin', 'newChannel', 'resetSpots', 'restart', 'openMeteo', 'ccBy']) {
   $(id).addEventListener('click', () => call(host.action(id)));
 }
 for (const button of all('#colors button')) button.addEventListener('click', () => call(host.set('color', button.dataset.color)));
+for (const button of all('#dnd button')) button.addEventListener('click', () => call(host.set('dnd', button.dataset.dnd)));
+for (const button of all('#character button')) button.addEventListener('click', () => call(host.set('character', button.dataset.character)));
 for (const button of all('#browser button')) button.addEventListener('click', () => call(host.set('browserMedia', button.dataset.browser)));
 $('name').addEventListener('change', async () => {
   await call(host.set('name', $('name').value));

@@ -47,7 +47,7 @@ namespaces_blocked() {
     [ "$(read_proc kernel/unprivileged_userns_clone)" = 0 ] ||
     [ "$(read_proc user/max_user_namespaces)" = 0 ]
 }
-if [ "$(id -u)" = 0 ]; then
+if [ "${PERSONAZHYK_UID:-$(id -u)}" = 0 ]; then # the variable is for the tests only
   tell 'Персонажик: не запускайте від root (sudo). Запустіть від свого користувача.'
   exit 1
 fi

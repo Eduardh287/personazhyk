@@ -44,7 +44,7 @@ test('levels come with tasks, are celebrated once and unlock things', () => {
   m.shown('levelup', at(1, 11));
   assert.strictEqual(due(m, at(1, 13)), null);
   const things = m.summary(at(1, 13)).items.filter((item) => item.open).map((item) => item.id);
-  assert.deepStrictEqual(things, ['bow']);
+  assert.deepStrictEqual(things, ['bow', 'scarf']);
 });
 
 test('a test result is news for a few minutes, and not over and over', () => {
@@ -137,4 +137,24 @@ test('one turn is one task, also when Claude goes on after it has stopped', () =
   event(m, 'PreToolUse', at(1, 10, 2)); // a stop hook or a subagent sent it on
   event(m, 'Stop', at(1, 10, 4));
   assert.strictEqual(m.state().tasks, 1);
+});
+
+test('the evening summary counts finished tasks per project, shortly', () => {
+  const m = createMemory();
+  const start = new Date(2026, 4, 4, 12).getTime();
+  const turn = (id, folder, at) => {
+    const event = (name, more) => ({ hook_event_name: name, session_id: id, session_folder: folder, ...more });
+    m.event(event('UserPromptSubmit'), at);
+    m.event(event('Stop'), at + 20000);
+  };
+  ['a', 'a', 'a', 'b', 'b', 'довгий-проєкт-з-назвою', 'd'].forEach((folder, i) => turn(`s${i}`, folder, start + i * 60000));
+  m.event({ hook_event_name: 'UserPromptSubmit', session_id: 'p', session_folder: 'dir' }, start + 500000);
+  m.event({ hook_event_name: 'Stop', session_id: 'p', session_folder: 'Дисертація', session_folder_source: 'project' }, start + 600000);
+  assert.deepStrictEqual(m.state().projects, { a: 3, b: 2, 'довгий-проєкт-з-назвою': 1, d: 1, 'Дисертація': 1 });
+  assert.strictEqual(summaryNote(m.state(), (id) => (id === 'a' ? 'Сад' : id)), 'За день: 8 задач · Сад 3, b 2 +3');
+  assert.strictEqual(summaryNote({ tasks: 1, passed: 1, failed: 0, projects: { 'довгий-проєкт': 1 } }), 'За день: 1 задача · довгий-пр… 1 · тести 1✓ 0✗');
+  assert.deepStrictEqual(checkMemory({ projects: { x: 1, y: 'a', z: -1 } }).projects, { x: 1 });
+  m.event({ hook_event_name: 'UserPromptSubmit', session_id: 'n' }, start + 24 * 3600000);
+  m.event({ hook_event_name: 'Stop', session_id: 'n' }, start + 24 * 3600000 + 20000);
+  assert.deepStrictEqual(m.state().projects, {}); // a new day
 });

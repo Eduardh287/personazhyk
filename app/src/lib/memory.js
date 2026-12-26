@@ -27,17 +27,32 @@ const CARE_AGAIN = 5 * MINUTE;
 
 // The tasks it takes to reach level 1, 2, 3 and so on.
 const LEVELS = [0, 5, 15, 30, 50, 75, 105];
-// What it may wear, and from which level.
+// What it may wear, where and from which level. One thing per slot, all slots at once.
+const SLOTS = ['head', 'eyes', 'neck'];
 const ITEMS = [
-  { id: 'bow', title: 'Бантик', level: 2 },
-  { id: 'cap', title: 'Кепка', level: 3 },
-  { id: 'glasses', title: 'Окуляри', level: 4 },
-  { id: 'flower', title: 'Квітка', level: 5 },
-  { id: 'phones', title: 'Навушники', level: 6 },
-  { id: 'crown', title: 'Корона', level: 7 },
+  { id: 'bow', title: 'Бантик', slot: 'head', level: 2 },
+  { id: 'cap', title: 'Кепка', slot: 'head', level: 3 },
+  { id: 'glasses', title: 'Окуляри', slot: 'eyes', level: 4 },
+  { id: 'flower', title: 'Квітка', slot: 'head', level: 5 },
+  { id: 'phones', title: 'Навушники', slot: 'head', level: 6 },
+  { id: 'crown', title: 'Корона', slot: 'head', level: 7 },
+  { id: 'scarf', title: 'Шарфик', slot: 'neck', level: 2 },
+  { id: 'bowtie', title: 'Метелик на шию', slot: 'neck', level: 4 },
+  { id: 'shades', title: 'Темні окуляри', slot: 'eyes', level: 6 },
 ];
+const NO_OUTFIT = Object.freeze({ head: '', eyes: '', neck: '' });
 const levelOf = (xp) => LEVELS.filter((needed) => xp >= needed).length;
 const itemOpen = (id, xp) => ITEMS.some((item) => item.id === id && item.level <= levelOf(xp));
+// May this go into the slot? '': nothing, which always may.
+const fits = (slot, id, xp) => SLOTS.includes(slot) && (id === '' || (itemOpen(id, xp) && ITEMS.some((item) => item.id === id && item.slot === slot)));
+
+// { head, eyes, neck } as kept in the settings. wear: the one thing of an earlier version, which
+// goes to its slot when there is no outfit yet.
+function checkOutfit(value, xp, wear) {
+  const old = ITEMS.find((item) => item.id === wear);
+  const from = typeof value === 'object' && value !== null ? value : old ? { [old.slot]: old.id } : {};
+  return Object.fromEntries(SLOTS.map((slot) => [slot, fits(slot, from[slot], xp) ? from[slot] : '']));
+}
 
 // scene of pet.js, how long, words over the pet. wakes: worth showing to a pet that sleeps. atWork
 // 'also': at its laptop while Claude works as well as when it is free.
@@ -64,7 +79,27 @@ const NEW_MEMORY = Object.freeze({
   passed: 0,
   failed: 0,
   summed: '', // the last day that was summed up
+  projects: Object.freeze({}), // today's finished tasks per project
 });
+
+const PROJECTS_MOST = 30; // counted in one day
+const PROJECTS_SHOWN = 2; // on the sign; the rest are only counted
+const PROJECT_LABEL = 10;
+
+// { project: tasks } of today; bad entries are left out.
+function checkCounts(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value)
+    .filter(([name, n]) => name.length <= 200 && Number.isInteger(n) && n > 0).slice(0, PROJECTS_MOST));
+}
+
+// «app 3, site 2 +1»: the busiest first, short enough for the sign over the pet.
+function projectCounts(projects, nameOf) {
+  const list = Object.entries(projects).sort(([, a], [, b]) => b - a);
+  const cut = (name) => ([...name].length <= PROJECT_LABEL ? name : `${[...name].slice(0, PROJECT_LABEL - 1).join('').trimEnd()}\u2026`);
+  const shown = list.slice(0, PROJECTS_SHOWN).map(([id, n]) => `${cut(nameOf(id))} ${n}`).join(', ');
+  return list.length > PROJECTS_SHOWN ? `${shown} +${list.length - PROJECTS_SHOWN}` : shown;
+}
 
 function checkMemory(value) {
   const count = (name, least = 0) => (Number.isInteger(value?.[name]) && value[name] > least ? Math.min(value[name], 1000000) : least);
@@ -79,6 +114,7 @@ function checkMemory(value) {
     passed: count('passed'),
     failed: count('failed'),
     summed: day('summed'),
+    projects: checkCounts(value?.projects),
   };
 }
 
@@ -88,14 +124,16 @@ const plural = (n, one, few, many) => {
   return !teen && last === 1 ? one : !teen && last >= 2 && last <= 4 ? few : many;
 };
 
-function summaryNote({ tasks, passed, failed }) {
-  const done = `За день: ${tasks} ${plural(tasks, 'задача', 'задачі', 'задач')}`;
+function summaryNote({ tasks, passed, failed, projects = {} }, nameOf = (id) => id) {
+  const counted = projectCounts(projects, nameOf);
+  const done = `За день: ${tasks} ${plural(tasks, 'задача', 'задачі', 'задач')}${counted && ` · ${counted}`}`;
   return passed + failed > 0 ? `${done} · тести ${passed}✓ ${failed}✗` : done;
 }
 
 function createMemory({ state = NEW_MEMORY } = {}) {
   let kept = state;
   const turns = new Map(); // session id -> when its turn began; only in memory
+  const folders = new Map(); // session id -> its project, as its events name it
   let news = null; // { name: 'testpass' | 'testfail', at }
   let limited = null; // when the rate limit stopped a turn
   let here = () => true;
@@ -112,13 +150,15 @@ function createMemory({ state = NEW_MEMORY } = {}) {
   // The counts of today, started anew on a new day.
   function today(now) {
     const day = dayOf(new Date(now));
-    if (kept.day !== day) change({ day, tasks: 0, passed: 0, failed: 0 });
+    if (kept.day !== day) change({ day, tasks: 0, passed: 0, failed: 0, projects: {} });
     return kept;
   }
 
   // An event of a Claude session, as the hook sent it.
-  function event({ hook_event_name: name, session_id: id, agent_id: agent, tests, limit }, now) {
+  function event({ hook_event_name: name, session_id: id, agent_id: agent, tests, limit, session_folder: folder, session_folder_source: source }, now) {
     if (!name || !id) return;
+    // As states.js: the claude.ai project's name wins over the folder of the first events.
+    if (folder && (source === 'project' || !folders.has(id))) folders.set(id, folder);
     if (tests === 'passed' || tests === 'failed') {
       today(now);
       change({ [tests]: kept[tests] + 1 });
@@ -132,9 +172,13 @@ function createMemory({ state = NEW_MEMORY } = {}) {
     else if (name === 'Stop' && turns.has(id) && now - turns.get(id) >= TASK) {
       today(now);
       change({ xp: kept.xp + 1, tasks: kept.tasks + 1 });
+      const project = folders.get(id);
+      const count = kept.projects ?? {};
+      if (project) change({ projects: { ...count, [project]: (Object.hasOwn(count, project) ? count[project] : 0) + 1 } });
       feel(3, now);
     }
     if (['Stop', 'StopFailure', 'Interrupt', 'SessionEnd'].includes(name)) turns.delete(id);
+    if (name === 'SessionEnd') folders.delete(id);
   }
 
   // The user stroked, fed or played with it.
@@ -168,14 +212,14 @@ function createMemory({ state = NEW_MEMORY } = {}) {
 
   // The scene that is due, as { name, ms, note, atWork, wakes, news }, or null. It stays due until
   // shown. news: something that has just happened, which goes before the other occasional scenes.
-  function due(now, { present, sky = null, working = false }) {
+  function due(now, { present, sky = null, working = false, nameOf }) {
     here = present;
     // The clock was set back: do not wait for the old time.
     if (last > now) last = now;
     for (const times of [shownAt, cared]) for (const [name, at] of times) if (at > now) times.set(name, now);
     const name = wanted(now, sky, working);
     if (!name) return null;
-    const note = name === 'summary' ? summaryNote(kept) : name === 'levelup' ? `Рівень ${levelOf(kept.xp)}!` : SCENES[name].note;
+    const note = name === 'summary' ? summaryNote(kept, nameOf) : name === 'levelup' ? `Рівень ${levelOf(kept.xp)}!` : SCENES[name].note;
     return { name, ...SCENES[name], note, news: ['testpass', 'testfail', 'nobattery', 'levelup'].includes(name) };
   }
 
@@ -208,4 +252,4 @@ function createMemory({ state = NEW_MEMORY } = {}) {
   return { event, care, due, shown, done, summary, state: () => kept };
 }
 
-module.exports = { SCENES, ITEMS, LEVELS, NEW_MEMORY, checkMemory, createMemory, itemOpen, levelOf, summaryNote };
+module.exports = { SCENES, ITEMS, SLOTS, LEVELS, NO_OUTFIT, NEW_MEMORY, checkMemory, checkOutfit, createMemory, fits, itemOpen, levelOf, summaryNote };

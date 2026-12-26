@@ -90,6 +90,8 @@ function buildReport({ monitors, windows, active, desktop = 0, ownPid, exeOf, le
   const shown = [];
   let fg = null;
   for (const { id, props, rect } of windows) {
+    // One of the pet's own windows in front is not the empty desktop.
+    if (id === active && props.pid === ownPid) fg = { exe: '', monitor: monitors[0], where: 'own' };
     if (props.pid === ownPid || props.overlay) continue;
     const box = rect && visibleRect(rect, props);
     if (id === active) {

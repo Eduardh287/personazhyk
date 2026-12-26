@@ -123,7 +123,21 @@ function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {}
     if (waits.length > 0) timer = setTimeout(() => update(), Math.min(...waits) + 50);
   }
 
-  return { update };
+  // Compact mode: everybody is gone at once.
+  function clear() {
+    clearTimeout(timer);
+    crew = [];
+    deskCrew = [];
+    looks.clear();
+    managerUntil = 0;
+    view = NOBODY;
+    if (win) close();
+  }
+
+  // Is anybody shown?
+  const busy = () => win !== null;
+
+  return { update, clear, busy };
 }
 
 module.exports = { createHelpers };

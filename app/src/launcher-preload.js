@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('launcher', {
   get: () => ipcRenderer.invoke('launcher:get'),
   about: () => ipcRenderer.invoke('launcher:about'),
+  report: () => ipcRenderer.invoke('launcher:report'),
   set: (key, value) => ipcRenderer.invoke('launcher:set', String(key), value),
   removeProject: (id) => ipcRenderer.invoke('launcher:removeProject', String(id)),
   schedule: (data) => ipcRenderer.invoke('launcher:schedule', data),

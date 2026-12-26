@@ -1,7 +1,7 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, powerMonitor, screen: electronScreen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, powerMonitor, screen: electronScreen, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { CELL, GRIDS, PET_RIGHT } = require('./pet');
+const { CELL, GRIDS, PET_RIGHT, gridOf } = require('./pet');
 const { clampPosition, sceneBounds, dragHome } = require('./lib/position');
 const { createBrain, isNear } = require('./lib/brain');
 const { toss } = require('./lib/motion');
@@ -10,7 +10,7 @@ const { findLedges } = require('./lib/ledges');
 const { createWatcher, loadGames } = require('./lib/watching');
 const { createReactions } = require('./lib/reactions');
 const { SCENES: FAMILY_SCENES, roomThings, createFamily } = require('./lib/family');
-const { createMemory, itemOpen } = require('./lib/memory');
+const { createMemory, fits } = require('./lib/memory');
 const { createWeather } = require('./lib/weather');
 const { createCloud, newChannel } = require('./lib/cloud');
 const { writePlugin } = require('./lib/cloud-plugin');
@@ -18,28 +18,38 @@ const { HEIGHT: CLOUD_HEIGHT } = require('./lib/cloud-art');
 const { loadToken, writeServerFile, startServer } = require('./lib/server');
 const { createTracker } = require('./lib/states');
 const { createRoster } = require('./lib/roster');
-const { addProject, removeProject, editProject } = require('./lib/projects');
+const { addProject, removeProject, editProject, findProject } = require('./lib/projects');
 const { water } = require('./lib/flower');
 const { activityAt, loadSchedule, saveSchedule, isFestive } = require('./lib/schedule');
-const { AT_WORK, WIDE_SCENES, roomScene, feastMirrored, cleanBirthday, wearsScarf } = require('./lib/holidays');
+const { AT_WORK, HOLIDAY_SCENES, WIDE_SCENES, roomScene, feastMirrored, cleanBirthday, wearsScarf } = require('./lib/holidays');
 const { createHelpers } = require('./helpers-window');
-const { BROWSER_MEDIA, CITY_MAX, COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
+const { BROWSER_MEDIA, CHARACTER_NAMES, CITY_MAX, COLORS, cleanName, loadSettings, saveSettings } = require('./lib/settings');
 const { watchClient } = require('./lib/faceit');
 const { APP_ID, writeAutostart } = require('./lib/autostart');
 const { createLauncher } = require('./launcher');
 const { shouldShow } = require('./lib/visibility');
+const { standing } = require('./lib/director');
+const { DOWNLOAD, installedBuild, createVersionCheck } = require('./lib/newversion');
+const { focusWindow, openSession, askTarget, createOpener } = require('./lib/opensession');
+const { dndValue, dndKind } = require('./lib/dnd');
+const { createGenres } = require('./lib/genres');
+const { sceneFor, isGameScene, costumeAt } = require('./lib/themes');
+const { createTour } = require('./lib/tour');
+const { DESKTOP, WORK, setWork, CLICKS_WITHIN, programOf, createFront, spotFor, createClicks, createTransitions, createDone } = require('./lib/compact');
 const { PREVIEW_MS, isAnimation, keepPreview } = require('./previews');
 const { backend, toDip, x11Relaunch } = require('./lib/platform');
 const { startWatcher: startSystemWatcher } = require('./lib/platform/watcher');
-const { collect, toolNotice } = require('./lib/platform/diagnostics');
+const { collect, report: errorReport, toolNotice } = require('./lib/platform/diagnostics');
 const { createPlacement } = require('./lib/platform/placement');
 const { onAllSpaces } = require('./lib/platform/mac');
 const { trayIcon } = require('./tray-icon');
 
 const sizeOf = (name) => ({ width: GRIDS[name].w * CELL, height: GRIDS[name].h * CELL });
 const BASE = sizeOf('stand'); // the saved position is the top-left corner of this box
+const SMALL_CELL = 2; // as in renderer.js
 const APP_DIR = path.join(__dirname, '..');
 const LABEL_ROW = 16; // px above the pet for its name
+const LINE_HEIGHT = 14; // px of each further line, as in style.css
 // The desk scenes: only over these the cloud of a cloud session is drawn.
 const CLOUD_SCENES = new Set(['work', 'ask', 'letter', 'energy', 'feastwork', 'birthdaywork']);
 // The widest a session's name may be over the pet: the next desk's label starts just beyond half of it.
@@ -57,15 +67,25 @@ const WHY = {
   game: 'Триває гра «Спіймай».',
   feast: 'Жучок зараз працює під час свята, спробуйте пізніше.',
   busy: 'Жучок зараз зайнятий, спробуйте за мить.',
+  quiet: 'Увімкнено «Не турбувати».',
+  tour: 'Жучок зараз показує знайомство.',
 };
+const CELEBRATIONS = new Set(['celebrate', 'levelup', 'testpass', 'friends', ...HOLIDAY_SCENES, ...Object.values(AT_WORK)]);
 const tracker = createTracker();
 const brain = createBrain();
 const roster = createRoster();
 const detector = createWatcher();
+const genres = createGenres();
 const stroke = createStroke();
+const front = createFront();
+const clicks = createClicks();
+const transitions = createTransitions();
+const done = createDone();
 // Through XWayland the pointer is unknown while it is over other windows, so the pet's window could
 // never learn that the pointer came back to it: it stays clickable there.
 const clickThrough = !['xwayland', 'wayland'].includes(backend());
+// Other Wayland shows only XWayland windows: which program is in front cannot be known there.
+const knowsFront = () => clickThrough || Boolean(screen.hyprctl);
 const reactions = createReactions();
 // Seconds since the last key or mouse movement, never which. Under Wayland it cannot be trusted.
 const idleTime = ['xwayland', 'wayland'].includes(backend()) ? null : () => powerMonitor.getSystemIdleTime();
@@ -74,8 +94,13 @@ const screen = createPlacement(electronScreen); // Electron's own, except on Lin
 let win;
 let family;
 let memory;
+let tour;
+let tourStep = null; // the step of the tour that is on the screen
 let weather;
 let cloud;
+let versions; // is there a newer commit on GitHub?
+let boxShown = false; // the box of an update is drawn beside the pet
+let newsOpen = false; // the dialog of what is new
 let petCloud = false; // the pet's own session runs in the cloud
 let tray;
 let settings;
@@ -99,6 +124,9 @@ let sessionTag = null; // what tells the pet's session apart (title or «гіл�
 let petColor = null; // the colour of the project of the pet's session, while there is one
 let festive = isFestive(new Date());
 let scarf = false; // worn after the present is opened
+let costume = ''; // of a film that is in cinemas
+let cheer = false; // it cheers in the scene of a game
+let kit = ''; // what it wears at its laptop during a game, by the game's scene
 let seated = false; // in a feast, already at its laptop
 let room = 'work'; // the scene whose width the other desks leave free
 let spotNow = null; // where the brain last put the pet's home box
@@ -114,6 +142,15 @@ let launcher;
 let claudeWas = 'idle';
 let preview = null; // { scene, until }: the animation the user asked to see
 let petClaude = 'idle'; // the state of the pet's own session
+let wanted = false; // compact mode is on for the program in front
+let watched = false; // a video or game is being watched
+let askingId = null; // the session whose «?» a click opens, while one waits
+let hint = null; // { text, until }: words about what a click could not do
+let clicked = false; // the user has just switched it
+let small = false; // the pet is drawn small right now
+let mark = null; // the «?» or «done» over the small pet
+let skyShown = false; // the cloud is drawn
+let cloudBusy = false; // some cloud session works or waits
 let placed = { top: 0, side: 0, left: 0, roof: 0 }; // room around the pet in its window, taken by the name
 
 function logError(message) {
@@ -138,24 +175,38 @@ function save() {
 // How far right of the middle of its window the pet itself is drawn.
 const offCentre = () => (PET_RIGHT[scene] ?? 0) * CELL * (flip ? -1 : 1); // negative: left of it
 
-// The window is the pet's box, plus room for its name when it has one.
-const tag = () => note ?? sessionTag ?? settings.name;
-const narrow = () => Boolean(sessionTag) && !note; // beside the desks a session's name is cut short
+// The size of the current picture.
+function frameSize() {
+  const grid = gridOf({ scene, mark, box: boxShown });
+  const cell = small ? SMALL_CELL : CELL;
+  return { width: grid.w * cell, height: grid.h * cell };
+}
 
-const clouded = () => petCloud && CLOUD_SCENES.has(scene);
+// The window is the pet's box, plus room for its name when it has one. Small, only short notes.
+const tag = () => (small ? note ?? '' : note ?? sessionTag ?? settings.name);
+const narrow = () => !small && Boolean(sessionTag) && !note; // beside the desks a session's name is cut short
+
+// Small, the pet stands for every session, so also for those in the cloud.
+// «Не турбувати» is on.
+const quiet = () => dndKind(settings.dnd, Date.now()) !== 'off';
+
+const clouded = () => (tourStep ? Boolean(tourStep.cloud)
+  : scene !== 'alert' && (small ? cloudBusy : petCloud && CLOUD_SCENES.has(scene)));
+const cloudHeight = () => (small ? Math.ceil(CLOUD_HEIGHT * SMALL_CELL / CELL) : CLOUD_HEIGHT);
 
 function padding() {
   // The name goes above the cloud.
-  const over = clouded() ? Math.max(0, CLOUD_HEIGHT + 2 - sizeOf(scene).height) : 0;
+  const over = clouded() ? Math.max(0, cloudHeight() + 2 - frameSize().height) : 0;
   if (!tag()) return { top: over, side: 0 };
-  const wide = Math.min([...tag()].length * 8 + 12, narrow() ? TAG_MAX : Infinity);
-  return { top: over + LABEL_ROW, side: Math.max(0, Math.ceil(Math.abs(offCentre()) + (wide - sizeOf(scene).width) / 2)) };
+  const lines = tag().split('\n'); // the tour's bubbles have two
+  const wide = Math.min(Math.max(...lines.map((line) => [...line].length)) * 8 + 12, narrow() ? TAG_MAX : Infinity);
+  return { top: over + LABEL_ROW + (lines.length - 1) * LINE_HEIGHT, side: Math.max(0, Math.ceil(Math.abs(offCentre()) + (wide - frameSize().width) / 2)) };
 }
 
 // Always pass the size too: moving between screens with different scaling can otherwise resize the window.
 function place(pos) {
   const { top, side } = padding();
-  const { width, height } = sizeOf(scene);
+  const { width, height } = frameSize();
   // At the edge of a screen the name moves inwards instead of being cut off: the pet stays put.
   let left = side;
   let roof = 0; // how much of the window is above the screen: the name stays below that
@@ -189,12 +240,28 @@ function displays() {
 
 const workAreas = () => displays().map((d) => d.workArea);
 
-const homeSpot = () => clampPosition(settings, BASE, workAreas());
+// Where the pet belongs: by the program in front.
+const homeSpot = () => spotFor(settings, front.current(), workAreas(), BASE);
+
+// The user put the pet somewhere: for the program in front, on the desktop as the usual home.
+function saveSpot({ x, y }) {
+  const key = front.grab();
+  if (key === DESKTOP) Object.assign(settings, { x, y });
+  else settings.spots = { ...settings.spots, [key]: { x, y } };
+  save();
+}
+
+function resetSpots() {
+  settings.spots = {};
+  settings.clicks = {};
+  save();
+  refresh();
+}
 
 // Puts the window of the current scene where the pet is. While it moves it may cross the border
 // between two screens, so only the top is held then.
 function show(pos, moving) {
-  const size = sizeOf(scene);
+  const size = frameSize();
   const areas = workAreas();
   if (moving) {
     const x = Math.round(pos.x + (BASE.width - size.width) / 2);
@@ -207,7 +274,7 @@ function show(pos, moving) {
 }
 
 function send() {
-  win.webContents.send('scene', { scene, flip, peek, festive, scarf, wear: settings.wear, seated, color: petColor ?? settings.color, growth: settings.flower.stage, things: roomThings(settings.family.days), name: tag(), narrow: narrow(), side: placed.left, roof: placed.roof, cloud: clouded() });
+  win.webContents.send('scene', { scene, flip, peek, festive, scarf, costume, cheer, kit, outfit: settings.outfit, seated, color: petColor ?? settings.color, growth: settings.flower.stage, things: roomThings(settings.family.days), name: tag(), narrow: narrow(), side: placed.left, roof: placed.roof, cloud: clouded(), small, mark, sign: scene === 'sign' || scene === 'herald', box: boxShown });
 }
 
 const screenOf = (rect) => {
@@ -220,9 +287,10 @@ function convert(raw) {
   const dip = (r) => toDip(screen, { x: r.x, y: r.y, width: r.width, height: r.height });
   const screens = workAreas().map(() => ({ full: false, cover: 0 }));
   for (const s of raw.screens) if (s.full) screens[screenOf(dip(s))] = { full: true, cover: s.cover };
+  const bare = raw.windows.length === 0; // everything is minimised or closed
   return {
     screens,
-    fg: raw.fg ? { exe: raw.fg.exe, screen: screenOf(dip(raw.fg.monitor)) } : { exe: '', screen: 0 },
+    fg: raw.fg ? { exe: raw.fg.exe, where: raw.fg.where, screen: screenOf(dip(raw.fg.monitor)), bare } : { exe: '', screen: 0, none: true, bare },
     windows: raw.windows.map((w) => ({ ...dip(w), id: w.id, max: w.max })),
     media: raw.media,
     display: raw.display,
@@ -237,6 +305,10 @@ function readFiles(now) {
 // Is somebody at the computer? Always taken as yes where that cannot be told.
 const present = () => !idleTime || idleTime() < PRESENT;
 
+// The film's costume of this moment. Not in a game or a holiday scene: they are above it.
+const costumeFor = (now, shown) => (!settings.themes || detector.game() || HOLIDAY_SCENES.has(shown) || Object.values(AT_WORK).includes(shown)
+  ? '' : costumeAt(new Date(now)));
+
 function keepMemory() {
   if (memory.state() === settings.memory) return;
   settings.memory = memory.state();
@@ -250,10 +322,176 @@ const askCloud = () => cloud.update({ enabled: settings.cloud, channel: settings
 // The weather is asked only while switched on, and not while the pet is stopped.
 const askWeather = (now) => weather.update({ enabled: settings.weather, city: settings.city, paused: asleep, now });
 
+// The newer version is asked only while switched on, and not while the pet is stopped.
+const askVersion = (now) => versions.update({ enabled: settings.versionCheck, paused: asleep, now });
+
+function keepVersion() {
+  if (versions.state() === settings.versionFound) return;
+  settings.versionFound = versions.state();
+  save();
+}
+
+// The box was clicked: what is new, as plain text in a system dialog. Nothing is downloaded or
+// installed; «Завантажити» only opens the project's page.
+async function showNews() {
+  if (newsOpen || asleep || !versions.newer()) return;
+  newsOpen = true;
+  try {
+    const news = versions.news().map((line) => `• ${line}`).join('\n');
+    const told = news ? `Що нового:\n${news}` : 'Вийшла нова версія. Опису змін для неї немає.';
+    const { response } = await dialog.showMessageBox({
+      type: 'info', title: 'Персонажик', message: 'Є оновлення!',
+      detail: `${told}\n\nСамо нічого не встановлюється.`,
+      buttons: ['Завантажити', 'Пізніше'], defaultId: 1, cancelId: 1, noLink: true,
+    });
+    if (response === 0) await shell.openExternal(DOWNLOAD);
+    // The news is seen, also where no courier has come (compact mode): none comes later, and no
+    // reminder today.
+    versions.shown('sign', Date.now());
+    if (versions.done('parcel', Date.now())) {
+      keepVersion();
+      refresh();
+    }
+  } catch (err) {
+    logError(`cannot show the news: ${err.message}`);
+  } finally {
+    newsOpen = false;
+  }
+}
+
+// The «?» was clicked: to where that session asks.
+async function openAsking() {
+  if (!askingId || asleep) return;
+  const said = await openSession(tracker.origin(askingId), {
+    open: (link) => shell.openExternal(link),
+    focus: (pid) => focusWindow(pid, { tempDir: path.join(app.getPath('userData'), 'temp') }),
+  });
+  if (!said) return;
+  hint = { text: said, until: Date.now() + 4000 };
+  refresh();
+}
+
+const opener = createOpener({ open: openAsking, delay: CLICKS_WITHIN });
+const OPENING = 'Відкриваю…';
+
 // The mouse's things cheer it up.
 function care(what) {
   memory.care(what, Date.now());
   keepMemory();
+}
+
+// «Не турбувати»: nothing but a small silent «?» at the pet's place while a question waits.
+function hideAway(now, { waiting, color, full, watching, areas }) {
+  brain.forget();
+  preview = null;
+  hint = hint && now < hint.until ? hint : null;
+  // Where the pet itself would be: off a fullscreen screen, never over a game while another is free.
+  const { spot, hidden } = standing({ home: homeSpot(), size: BASE, areas, watching, full, hideOnFullscreen: settings.hideOnFullscreen });
+  state.quiet = waiting === 0;
+  state.blocked = hidden;
+  scene = 'alert';
+  cheer = false;
+  kit = '';
+  flip = false;
+  peek = 0;
+  small = true;
+  mark = waiting ? { ask: { color, count: waiting } } : null;
+  note = hint?.text ?? null;
+  skyShown = false;
+  spotNow = null; // nothing to stroke
+  desksBy = null;
+  helpers.clear();
+  // The version is still asked. An update only waits there as the small box, which hides while a
+  // question waits.
+  askVersion(now);
+  boxShown = !waiting && versions.newer();
+  if (boxShown) state.quiet = false;
+  if (!state.quiet && !state.blocked) {
+    send();
+    show(spot, false);
+  }
+  updateVisibility();
+  if (win.isVisible() && full.some(Boolean)) win.moveTop();
+  noticeMenu();
+  const ends = settings.dnd > 0 ? Math.max(16, settings.dnd - now) : Infinity;
+  nextTimer = setTimeout(refresh, Math.min(1000, ends));
+}
+
+function keepTour() {
+  if (tour.seen() === settings.tourSeen) return;
+  settings.tourSeen = tour.seen();
+  save();
+}
+
+// The tour is over, skipped or interrupted: the pet goes back to its own life.
+function leaveTour() {
+  tourStep = null;
+  keepTour();
+  brain.drop(homeSpot(), Date.now());
+}
+
+// One step of the tour: the pet stands at its place and shows it. Nobody is beside it meanwhile.
+function showTour(step, now) {
+  tourStep = step;
+  brain.forget();
+  preview = null;
+  hint = null;
+  state.quiet = false;
+  state.blocked = false;
+  launcher?.statusChanged(); // an animation being shown has just ended
+  scene = step.scene;
+  boxShown = false;
+  flip = false;
+  peek = 0;
+  seated = false;
+  small = Boolean(step.small);
+  mark = null;
+  note = step.note;
+  festive = isFestive(new Date(now));
+  scarf = wearsScarf(new Date(now), settings.birthday);
+  costume = costumeFor(now, step.scene);
+  cheer = false;
+  kit = '';
+  skyShown = clouded();
+  spotNow = null; // nothing to stroke
+  desksBy = null;
+  askingId = null;
+  helpers.clear();
+  send();
+  show(homeSpot(), false);
+  updateVisibility();
+  noticeMenu();
+  nextTimer = setTimeout(refresh, Math.max(16, Math.min(1000, step.left)));
+}
+
+function skipTour() {
+  if (!tour.skip()) return;
+  leaveTour();
+  noticeMenu();
+  refresh();
+}
+
+// From the settings window. Returns words for the user.
+function replayTour() {
+  if (tour.running()) return 'Знайомство вже триває.';
+  if (brain.playing()) throw new Error(WHY.game); // the tour would take the score with it
+  tour.replay();
+  refresh();
+  return tour.running() ? 'Дивіться на жучка: знайомство триває пів хвилини.'
+    : 'Зараз не можу (жучок схований, Claude чекає, відео, гра чи свято): покажу, щойно звільнюсь.';
+}
+
+// Is there a celebration to be shown: a holiday scene, one for finished work, or an occasional one?
+function celebrationDue(now, idle, claude) {
+  if (HOLIDAY_SCENES.has(idle)) return true;
+  const finished = brain.watch(now, claude);
+  if (wanted) return false; // compact mode shows none of the rest
+  if (finished) return true;
+  if (claude !== 'work' && tracker.state(now) !== 'idle') return false; // the others wait for every session
+  family.see({ now, claude, present });
+  const occasional = [memory.due(now, { present, working: claude === 'work' }),
+    claude === 'idle' ? family.due(now) : null];
+  return occasional.some((due) => due && CELEBRATIONS.has(due.name));
 }
 
 // One step of the pet's life: ask the brain, apply the answer, come back when it says.
@@ -270,10 +508,12 @@ function refresh() {
     ? convert(report)
     : { screens: areas.map(() => ({ full: false })), fg: { exe: '', screen: 0 }, windows: [], media: [] };
   const watching = detector.update(seen, now, files.games, settings.browserMedia);
+  watched = Boolean(watching);
   const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
   fullScreens = full;
   const blockedScreens = new Set(full.flatMap((value, i) => (value ? [i] : [])));
-  const crew = roster.update(tracker.active(now), tracker.helpers(now), settings.color, settings.projects, tracker.alive(now));
+  const sessions = tracker.active(now);
+  const crew = roster.update(sessions, tracker.helpers(now), settings.color, settings.projects, tracker.alive(now));
   if (crew.projects !== settings.projects) {
     settings.projects = crew.projects;
     save();
@@ -285,22 +525,68 @@ function refresh() {
   petClaude = crew.state;
   const wasPreview = preview;
   preview = keepPreview(preview, now, crew.state);
+  // What a tour must neither begin over nor go on over.
+  const inTheWay = crew.state === 'ask' || sessions.some((s) => s.state === 'ask') || quiet() || watched || full.some(Boolean);
   const idle = activityAt(new Date(now), files.schedule, settings.birthday);
+  if (tour.running()) {
+    // A drag saves the place of the program in front now, not of the one before the tour.
+    front.see(now, report ? programOf(seen.fg, { knows: knowsFront() }) : null);
+    const step = tour.tick(now, { stop: inTheWay, celebrating: celebrationDue(now, idle, crew.state) });
+    if (step && !step.finished) {
+      showTour(step, now);
+      return;
+    }
+    leaveTour();
+  }
+  if (dndKind(settings.dnd, now) !== 'off') {
+    const asks = sessions.filter((s) => s.state === 'ask');
+    const { id, color } = askTarget(asks, crew, petClaude === 'ask');
+    askingId = id;
+    if (wasAsking !== (petClaude === 'ask')) launcher?.statusChanged();
+    hideAway(now, { waiting: asks.length, color, full, watching, areas });
+    return;
+  }
+  state.quiet = false;
   const allFree = tracker.state(now) === 'idle'; // no other session works or asks either
+  front.see(now, report ? programOf(seen.fg, { knows: knowsFront() }) : null);
+  const compact = front.mode(now, { choices: settings.clicks, auto: settings.compact, programs: settings.workPrograms });
+  const waiting = sessions.filter((s) => s.state === 'ask').length;
+  if (hint && now >= hint.until) hint = null;
+  const finished = done.see(now, sessions);
+  cloudBusy = sessions.some((s) => s.cloud);
+  if (compact !== wanted) {
+    wanted = compact;
+    const calmly = !settings.calm && !waiting && !watching && !preview && !full.some(Boolean) && win.isVisible();
+    // Is there anything to fold, or to unfold?
+    const fold = compact ? WIDE_SCENES.has(scene) || helpers.busy()
+      : WIDE_SCENES.has(idle) || crew.desks.length + crew.helpers.length + crew.managers.length > 0;
+    if (calmly && transitions.may(now, clicked) && brain.hush(now, { compact, to: homeSpot(), fold, auto: !clicked })) transitions.played(now, clicked);
+  }
+  clicked = false;
+  const hushed = compact && !watching; // small and quiet
   let reaction = null;
   if (settings.reactions) {
     reactions.see({ now, exe: seen.fg.exe, idle: idleTime, watching: Boolean(watching) });
     if (allFree) reaction = reactions.due(now);
   }
   family.see({ now, claude: crew.state, present });
+  // Small, only the battery and the reminder to rest.
+  if (hushed && !['lowbattery', 'breather', 'sign'].includes(reaction?.name)) reaction = null;
   askWeather(now);
+  askVersion(now);
+  // Small, the box is enough: no sign.
+  if (allFree && !hushed) reaction ??= versions.due(now);
   // Its own work has scenes too; the others wait for every session to be free.
-  if (allFree || crew.state === 'work') {
+  if (!hushed && (allFree || crew.state === 'work')) {
     // Something that has just happened goes before the rest of the occasional scenes.
-    const remembered = memory.due(now, { present, sky: weather.sky(now), working: crew.state === 'work' });
+    // The summary names projects as the user does.
+      const nameOf = (id) => findProject(settings.projects, id)?.name || id;
+      const remembered = memory.due(now, { present, sky: weather.sky(now), working: crew.state === 'work', nameOf });
     reaction = remembered?.news ? remembered : reaction ?? family.due(now) ?? remembered;
   }
+  const theme = settings.themes && watching?.kind === 'game' ? sceneFor(genres.genreOf(detector.game())) : null;
   const frame = brain.tick({
+    theme,
     now,
     claude: crew.state, // the pet's own session; the others have bugs of their own
     idle,
@@ -312,16 +598,24 @@ function refresh() {
     home: homeSpot(),
     size: BASE,
     calm: settings.calm,
+    character: settings.character,
     cursor: win.isVisible() ? screen.getCursorScreenPoint() : null,
     hideOnFullscreen: settings.hideOnFullscreen,
     preview: preview?.scene,
     reaction,
+    compact,
+    waiting: waiting > 0,
   });
   if (frame.started) {
     reactions.shown(frame.started, now);
     family.shown(frame.started, now);
     memory.shown(frame.started, now);
+    versions.shown(frame.started, now);
   }
+  // Once the pet walks off with the sign the courier's own scene is over: whatever cuts the walk
+  // short, he does not come again.
+  const ended = frame.scene === 'herald' ? 'parcel' : frame.done;
+  if (ended && versions.done(ended, now)) keepVersion();
   if (frame.done) {
     reactions.done(frame.done);
     family.done(frame.done, now);
@@ -334,7 +628,7 @@ function refresh() {
   keepMemory();
   // Also while a family scene plays, the desks make room for it.
   room = roomScene(idle, watching, preview?.scene, (name) => sizeOf(name).width,
-    Object.hasOwn(FAMILY_SCENES, frame.scene) ? frame.scene : null);
+    Object.hasOwn(FAMILY_SCENES, frame.scene) || isGameScene(frame.scene) ? frame.scene : null);
 
   if (frame.hidden) preview = null;
   state.blocked = frame.hidden;
@@ -351,16 +645,40 @@ function refresh() {
   }
   const holidays = isFestive(new Date(now));
   const dressed = wearsScarf(new Date(now), settings.birthday);
-  if (frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor || petCloud !== wasPetCloud || (frame.note ?? null) !== note) {
+  // The «?» stands for the pet's own session if that one asks, else for another that waits.
+  const asks = sessions.filter((s) => s.state === 'ask');
+  const target = askTarget(asks, crew, petClaude === 'ask');
+  askingId = target.id;
+  // Also over a big picture in compact mode (feeding, the game): nobody else is beside it then.
+  const nextMark = !(compact && !watching) || (frame.hush && !frame.small) ? null
+    : waiting ? { ask: { color: target.color, count: waiting } } : finished ? { done: true } : null;
+  const resized = frame.small !== small || JSON.stringify(nextMark) !== JSON.stringify(mark);
+  small = frame.small;
+  mark = nextMark;
+  const skyChanged = clouded() !== skyShown;
+  const wears = costumeFor(now, frame.scene);
+  const cheers = Boolean(frame.cheer);
+  const geared = theme && (frame.scene === 'work' || frame.scene === 'energy') ? theme : '';
+  // Beside a standing pet, unless Claude asks or the scene shows the box itself.
+  const boxed = versions.newer() && !waiting && !frame.moving && !frame.game
+    && !['parcel', 'herald', 'unbox'].includes(frame.scene)
+    && (versions.state().delivered || compact || Boolean(watching));
+  const reboxed = boxed !== boxShown;
+  boxShown = boxed;
+  if (reboxed || resized || skyChanged || wears !== costume || cheers !== cheer || geared !== kit || frame.scene !== scene || frame.flip !== flip || frame.peek !== peek || holidays !== festive || dressed !== scarf || frame.seated !== seated || crew.label !== sessionTag || crew.color !== petColor || petCloud !== wasPetCloud || (hint?.text ?? frame.note ?? null) !== note) {
     scene = frame.scene;
     flip = frame.flip;
     peek = frame.peek;
     festive = holidays;
     scarf = dressed;
     seated = frame.seated;
+    costume = wears;
+    cheer = cheers;
+    kit = geared;
     sessionTag = crew.label;
     petColor = crew.color;
-    note = frame.note ?? null;
+    note = hint?.text ?? frame.note ?? null;
+    skyShown = clouded();
     send();
   }
   if (frame.hidden) updateVisibility(); // hide first: never move a visible pet onto a game
@@ -370,13 +688,25 @@ function refresh() {
   if ((watching || full.some(Boolean)) && win.isVisible()) win.moveTop();
   // A moving pet leaves its helpers where they are until it arrives.
   // In the game the desks stay where its place is, and go on being updated.
-  if (desksBy ? now - desksAt >= DESKS_EVERY : !frame.moving) {
+  // In compact mode there is nobody beside it. Folding up, they are in the pet's own picture.
+  if (compact && !watching) helpers.clear();
+  else if (frame.hush) {
+    // they come once the table is unfolded
+  } else if (desksBy ? now - desksAt >= DESKS_EVERY : !frame.moving) {
     desksAt = now;
     helpers.update({ ...crew, calm: settings.calm });
   }
   noticeMenu();
+  // The tour waits for a quiet moment; it is drawn from the next step on.
+  const celebrating = CELEBRATIONS.has(frame.scene) || celebrationDue(now, idle, crew.state);
+  const occupied = sessions.length > 0 || compact || frame.moving || Boolean(preview) || !win.isVisible();
+  if (tour.tick(now, { stop: inTheWay || frame.hidden || brain.playing(), celebrating, busy: occupied, present: present() })) {
+    noticeMenu();
+    nextTimer = setTimeout(refresh, 16);
+    return;
+  }
   // Come back at once when a video or game has been seen for long enough.
-  const due = detector.due(now) ?? Infinity;
+  const due = Math.min(detector.due(now) ?? Infinity, front.due(now), done.due(now), hint ? hint.until - now : Infinity);
   const wait = Math.min(due, win.isVisible() ? frame.wait : 1000, preview ? preview.until - now : Infinity);
   // While it moves, the time this step took comes off the wait, or it would miss the next clock tick.
   nextTimer = setTimeout(refresh, frame.moving ? Math.max(1, wait - (performance.now() - started)) : Math.max(16, wait));
@@ -390,6 +720,7 @@ async function listen() {
       token,
       onEvent: (event) => {
         tracker.apply(event, Date.now());
+        done.event(event);
         memory.event(event, Date.now());
         keepMemory();
         hearClaude();
@@ -427,7 +758,7 @@ function hearClaude() {
   const claude = tracker.state(Date.now());
   if (claude === claudeWas) return;
   claudeWas = claude;
-  if (claude === 'ask' && settings.sound && !asleep) win.webContents.send('chime');
+  if (claude === 'ask' && settings.sound && !asleep && !quiet()) win.webContents.send('chime');
   launcher?.statusChanged();
 }
 
@@ -442,6 +773,8 @@ function applyPause() {
   asleep = pause;
   if (pause) {
     preview = null;
+    tour.interrupt(Date.now());
+    tourStep = null;
     brain.forget();
     desksBy = null;
     noticeMenu();
@@ -486,7 +819,7 @@ function checkFaceit() {
   });
 }
 
-const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'reactions', 'weather', 'cloud', 'autostart'];
+const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'reactions', 'weather', 'cloud', 'autostart', 'compact', 'versionCheck', 'themes'];
 
 // One change from the tray or the settings window. Values are checked here. May return words for
 // the owner.
@@ -496,17 +829,21 @@ function change(key, value) {
     if (key === 'autostart') writeAutostart(app, process.execPath, APP_DIR, value);
     else settings[key] = value;
     if (key === 'cloud' && value) settings.cloudChannel ||= newChannel();
+  } else if (key === 'workProgram' && WORK.some((w) => w.id === value?.id) && typeof value.on === 'boolean') {
+    Object.assign(settings, setWork(settings, value.id, value.on));
   } else if (key === 'color' && COLORS.includes(value)) settings.color = value;
   else if (key === 'cloudChannel') settings.cloudChannel = newChannel(); // the old name is given up
+  else if (key === 'dnd' && ['hour', 'on', 'off'].includes(value)) settings.dnd = dndValue(value, Date.now());
   else if (key === 'project') settings.projects = editProject(settings.projects, value);
   else if (key === 'addProject') {
     const busy = tracker.active(Date.now()).map((s) => s.folder).filter(Boolean);
     ({ list: settings.projects, note } = addProject(settings.projects, value, busy));
   } else if (key === 'removeProject') settings.projects = removeProject(settings.projects, value);
   else if (key === 'browserMedia' && BROWSER_MEDIA.includes(value)) settings.browserMedia = value;
+  else if (key === 'character' && CHARACTER_NAMES.includes(value)) settings.character = value;
   else if (key === 'name' && typeof value === 'string') settings.name = cleanName(value);
   else if (key === 'city' && typeof value === 'string') settings.city = cleanName(value, CITY_MAX);
-  else if (key === 'wear' && (value === '' || itemOpen(value, memory.state().xp))) settings.wear = value;
+  else if (key === 'wear' && fits(value?.slot, value?.id, memory.state().xp)) settings.outfit = { ...settings.outfit, [value.slot]: value.id };
   else if (key === 'birthday' && typeof value === 'string') {
     const birthday = cleanBirthday(value);
     if (birthday === null) throw new Error('День народження вкажіть як ДД.ММ, наприклад 01.01.');
@@ -520,6 +857,7 @@ function change(key, value) {
     askCloud();
   }
   if (key === 'weather' || key === 'city') askWeather(Date.now()); // also while the pet is stopped
+  if (key === 'versionCheck') askVersion(Date.now());
   if (key === 'color') {
     petColor = null; // worked out again by the refresh below
     tray.setImage(trayIcon(settings.color));
@@ -537,17 +875,18 @@ function setSchedule(data) {
 }
 
 const status = () => ({
-  pet: state.manualHidden ? 'stopped' : state.faceit ? 'faceit' : state.blocked ? 'fullscreen' : 'shown',
+  pet: state.manualHidden ? 'stopped' : state.faceit ? 'faceit' : quiet() ? 'dnd' : state.blocked ? 'fullscreen' : 'shown',
+  dnd: dndKind(settings.dnd, Date.now()),
   claude: tracker.state(Date.now()),
   preview: preview?.scene ?? null,
   asking: petClaude === 'ask',
   playing: brain.playing(),
 });
 
-const cannot = (what) => (asleep || state.blocked ? 'hidden' : brain.cannot(what, Date.now()));
+const cannot = (what) => (quiet() ? 'quiet' : asleep || state.blocked ? 'hidden' : tour.running() ? 'tour' : brain.cannot(what, Date.now()));
 // A menu item is not greyed out for what passes in a moment.
 const offered = (what) => [null, 'busy'].includes(cannot(what));
-const menuState = () => [brain.playing(), offered('feed'), offered('play')].join();
+const menuState = () => [brain.playing(), offered('feed'), offered('play'), versions.newer(), dndKind(settings.dnd, Date.now()), tour.running()].join();
 
 // The tray and the settings window follow what can be done with the mouse's things.
 function noticeMenu() {
@@ -578,7 +917,9 @@ function playPreview(scene) {
   if (scene === null) preview = null;
   else {
     if (!isAnimation(scene)) throw new Error('unknown animation');
+    if (quiet()) throw new Error(WHY.quiet);
     if (asleep || state.blocked) throw new Error('Жучок зараз схований, тому показати анімацію не може.');
+    if (tour.running()) throw new Error(WHY.tour);
     if (petClaude === 'ask') throw new Error('Claude чекає на вас: анімацію можна буде показати після відповіді.');
     preview = { scene, until: Date.now() + PREVIEW_MS };
     brain.forget();
@@ -611,6 +952,8 @@ function startWatcher() {
 function setDragging(on, released = true) {
   clearInterval(dragTimer);
   if (on) {
+    // Under «Не турбувати» there is only the «?»: a press on it goes to the session.
+    if (quiet()) return void opener.now();
     if (brain.quiet(Date.now())) return; // a late click of the game must not move it or its score
     // In the game a press is a catch: a running pet is not dragged.
     if (brain.playing()) {
@@ -633,18 +976,40 @@ function setDragging(on, released = true) {
     const cursor = screen.getCursorScreenPoint();
     const home = dragHome(dragFrom.spot, dragFrom.cursor, cursor, BASE, workAreas());
     if (home) {
-      const thrown = released && !settings.calm && petClaude !== 'ask'
+      const thrown = released && !settings.calm && petClaude !== 'ask' && !tour.running()
         && flick([...dragTrail, { t: performance.now(), x: cursor.x, y: cursor.y }]);
       const flight = thrown && toss(home, thrown, { areas: workAreas(), size: BASE, full: fullScreens });
+      opener.cancel();
+      if (hint?.text === OPENING) hint = null;
+      clicks.reset();
       if (flight) {
-        Object.assign(settings, flight.end); // where it comes to rest is its home now
+        saveSpot(flight.end); // where it comes to rest is its home now
         brain.thrown(flight, Date.now());
       } else {
-        Object.assign(settings, home);
+        saveSpot(home);
         brain.drop(home, Date.now());
       }
+    } else if (released && tour.running()) {
+      // A click skips only while the first bubble says so; later ones do nothing.
+      clicks.reset();
+      if (tour.greeting(Date.now())) return skipTour();
+    } else if (released && clicks.add(Date.now(), watched)) {
+      opener.cancel();
+      if (hint?.text === OPENING) hint = null;
+      // Four quick clicks: compact mode on or off, remembered for this program.
+      const key = front.grab();
+      settings.clicks = { ...settings.clicks, [key]: !wanted };
+      clicked = true;
       save();
-    } else if (released && brain.click(Date.now())) care('stroke');
+      launcher?.changed(); // the program's checkbox shows the choice
+    } else if (released) {
+      // A click while a «?» shows goes to the session, but only once four can no longer come.
+      if (askingId) {
+        opener.later();
+        hint = { text: OPENING, until: Date.now() + CLICKS_WITHIN };
+      }
+      if (brain.click(Date.now())) care('stroke');
+    }
     refresh();
   }
 }
@@ -656,9 +1021,10 @@ function sendCursor() {
   const cursor = screen.getCursorScreenPoint();
   const { x, y } = win.getContentBounds();
   win.webContents.send('cursor', { x: cursor.x - x, y: cursor.y - y });
+  const reach = small ? SMALL_CELL / CELL : 1; // the small pet stands on the same ground
   const over = !dragTimer && spotNow !== null
-    && Math.abs(cursor.x - spotNow.x - offCentre() - BASE.width / 2) <= BASE.width / 2 + STROKE_MARGIN
-    && Math.abs(cursor.y - spotNow.y - BASE.height / 2) <= BASE.height / 2 + STROKE_MARGIN;
+    && Math.abs(cursor.x - spotNow.x - offCentre() - BASE.width / 2) <= BASE.width * reach / 2 + STROKE_MARGIN
+    && Math.abs(cursor.y - spotNow.y - BASE.height * (1 - reach / 2)) <= BASE.height * reach / 2 + STROKE_MARGIN;
   if (stroke(Date.now(), cursor, over) && brain.stroke(Date.now())) {
     care('stroke');
     refresh();
@@ -717,12 +1083,23 @@ function createWindow() {
 
 // For a pet that cannot be seen (Linux): the next monitor.
 function recoverPet() {
-  const home = screen.recover(settings, BASE);
-  Object.assign(settings, home);
-  save();
+  const home = screen.recover(homeSpot(), BASE);
+  saveSpot(home);
   brain.drop(home, Date.now());
   refresh();
 }
+
+// What «Про систему» and the error report are made from.
+const facts = (hooks) => ({
+  appDir: APP_DIR,
+  version: app.getVersion(),
+  hooks,
+  watcher: watcher?.status?.() ?? null,
+  petState: status().pet,
+  placement: screen.status?.() ?? null,
+  errorLog: path.join(app.getPath('userData'), 'error.log'),
+  displays: screen.getAllDisplays().map((d) => ({ width: d.bounds.width * d.scaleFactor, height: d.bounds.height * d.scaleFactor, scale: d.scaleFactor })),
+});
 
 const linuxNotice = () => ({
   text: [screen.status?.().text, toolNotice(watcher?.status?.())].filter(Boolean).join(' '),
@@ -730,14 +1107,29 @@ const linuxNotice = () => ({
 });
 
 function buildMenu() {
-  const toggle = (label, key) => ({ label, type: 'checkbox', checked: settings[key], click: (item) => change(key, item.checked) });
+  const toggle = (label, key) => ({
+    label, type: 'checkbox', checked: settings[key],
+    click: (item) => {
+      change(key, item.checked);
+      launcher?.changed(); // the settings window may be open
+    },
+  });
   menuShows = menuState();
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(versions.newer() ? [{ label: 'Є нова версія', click: () => launcher.open('home') }] : []),
+    ...(tour.running() ? [{ label: 'Пропустити знайомство', click: skipTour }] : []),
     { label: 'Налаштування', click: () => launcher.open() },
     { label: 'Погодувати', enabled: offered('feed'), click: () => fromTray('feed') },
     brain.playing() ? { label: 'Зупинити гру', click: () => fromTray('stop') }
       : { label: 'Гра «Спіймай»', enabled: offered('play'), click: () => fromTray('play') },
     { label: 'Показати / сховати', click: () => setStopped(!state.manualHidden) },
+    {
+      label: 'Не турбувати',
+      submenu: [['hour', 'На годину'], ['on', 'Доки не вимкну'], ['off', 'Вимкнено']].map(([choice, label]) => ({
+        label, type: 'radio', checked: dndKind(settings.dnd, Date.now()) === choice, click: () => change('dnd', choice),
+      })),
+    },
+    toggle('Режим роботи', 'compact'),
     toggle('Ховати на повному екрані', 'hideOnFullscreen'),
     toggle('Спокійний режим', 'calm'),
     ...(screen.status?.().several ? [{ label: 'Жучка не видно? На інший монітор', click: recoverPet }] : []),
@@ -808,6 +1200,7 @@ if (x11Args) {
     settings = loadSettings(settingsFile);
     family = createFamily({ state: settings.family });
     memory = createMemory({ state: settings.memory });
+    tour = createTour({ seen: settings.tourSeen });
     weather = createWeather({
       onChange: () => {
         launcher?.changed();
@@ -817,8 +1210,21 @@ if (x11Args) {
     cloud = createCloud({
       onChange: () => launcher?.changed(),
       onEvents: (events) => {
-        for (const { event, at } of events) tracker.apply(event, at);
+        for (const { event, at } of events) {
+          tracker.apply(event, at);
+          done.event(event);
+        }
         hearClaude();
+        refresh();
+      },
+    });
+    versions = createVersionCheck({
+      state: settings.versionFound,
+      build: () => installedBuild({ appDir: APP_DIR }),
+      onChange: () => {
+        keepVersion();
+        noticeMenu();
+        launcher?.changed();
         refresh();
       },
     });
@@ -829,6 +1235,7 @@ if (x11Args) {
     ipcMain.on('click-through', (e, on) => fromPet(e) && clickThrough && win.setIgnoreMouseEvents(Boolean(on)));
     ipcMain.on('dragging', (e, on) => fromPet(e) && setDragging(Boolean(on)));
     ipcMain.on('battery', (e, level, charging) => fromPet(e) && reactions.battery({ level, charging }, Date.now()));
+    ipcMain.on('open-box', (e) => fromPet(e) && showNews());
     ipcMain.on('open-animations', (e) => {
       if (!fromPet(e)) return;
       if (brain.playing()) stopGame(); // the right button also ends the game
@@ -877,6 +1284,7 @@ if (x11Args) {
       memory: () => memory.summary(Date.now()),
       weather: () => weather.status(),
       cloud: () => cloud.status(),
+      newVersion: () => (versions.newer() ? (versions.archive() ? 'archive' : 'clone') : null),
       setSchedule,
       setStopped,
       playPreview,
@@ -884,15 +1292,10 @@ if (x11Args) {
       logError,
       linuxNotice,
       recoverPet,
-      about: (hooks) => collect({
-        appDir: APP_DIR,
-        version: app.getVersion(),
-        hooks,
-        watcher: watcher?.status?.() ?? null,
-        petState: status().pet,
-        placement: screen.status?.() ?? null,
-        errorLog: path.join(app.getPath('userData'), 'error.log'),
-      }),
+      resetSpots,
+      replayTour,
+      about: (hooks) => collect(facts(hooks)),
+      report: (hooks) => errorReport(facts(hooks)),
     });
     listen();
     askCloud();

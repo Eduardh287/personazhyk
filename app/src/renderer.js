@@ -1,4 +1,5 @@
-const { CELL, GRIDS, PET_RIGHT, cellScale, petRects, hitTest } = window.Pet;
+const { CELL, GRIDS, PET_RIGHT, cellScale, gridOf, petRects, hitTest, boxHit } = window.Pet;
+const SMALL_CELL = 2; // CSS px per cell in compact mode, as the subagent helpers
 
 const canvas = document.getElementById('pet');
 const ctx = canvas.getContext('2d');
@@ -8,8 +9,8 @@ let scale = 0; // device pixels per cell
 let painted = ''; // what is on the canvas now
 
 function draw() {
-  const GRID = GRIDS[frame.scene];
-  scale = cellScale(window.devicePixelRatio);
+  const GRID = gridOf(frame);
+  scale = cellScale(window.devicePixelRatio, frame.small ? SMALL_CELL : CELL);
   // Round both edges, not width and height, so neighbouring rectangles never leave seams.
   const px = (v, origin) => Math.round((v - origin) * scale);
   const rects = petRects(frame).map(([x, y, w, h, color]) => {
@@ -39,24 +40,25 @@ function draw() {
 // A cloud session: the cloud and the signal going up to it, and the name above them.
 const sky = document.getElementById('cloud');
 const CLOUD_WIDTH = 32;
+const cloudSize = () => (frame.small ? SMALL_CELL / CELL : 1);
 let clouded = false;
 let skyTimer = null;
 let skyShift = 0; // where a feast draws the pet off the middle of its picture
 
 function placeCloud() {
-  label.style.bottom = clouded ? `${window.CloudArt.HEIGHT + 2}px` : canvas.style.height;
+  label.style.bottom = clouded ? `${window.CloudArt.HEIGHT * cloudSize() + 2}px` : canvas.style.height;
   sky.hidden = !clouded;
-  sky.style.left = `${(parseFloat(canvas.style.left) || 0) + (parseFloat(canvas.style.width) || 0) / 2 - CLOUD_WIDTH / 2 + skyShift}px`;
+  sky.style.left = `${(parseFloat(canvas.style.left) || 0) + (parseFloat(canvas.style.width) || 0) / 2 - CLOUD_WIDTH * cloudSize() / 2 + skyShift}px`;
 }
 
 function drawCloud() {
   const { HEIGHT, STEP, cloudRects } = window.CloudArt;
-  const dpr = window.devicePixelRatio;
+  const dpr = window.devicePixelRatio * cloudSize();
   const px = (v) => Math.round(v * dpr);
   sky.width = px(CLOUD_WIDTH);
   sky.height = px(HEIGHT);
-  sky.style.width = `${CLOUD_WIDTH}px`;
-  sky.style.height = `${HEIGHT}px`;
+  sky.style.width = `${CLOUD_WIDTH * cloudSize()}px`;
+  sky.style.height = `${HEIGHT * cloudSize()}px`;
   const g = sky.getContext('2d');
   for (const [x, y, w, h, color] of cloudRects(Date.now())) {
     const left = px(x + CLOUD_WIDTH / 2);
@@ -78,7 +80,7 @@ function setCloud(on) {
 
 // frame.tick is time counted in ticks, with fractions, so that movements have in-between poses.
 const QUICK = new Set(['run', 'walk', 'butterfly', 'dance', 'energy', 'umbrella', 'catch', 'plane',
-  'giggle', 'fly', 'dart', 'caught']); // these move faster
+  'giggle', 'fly', 'dart', 'caught', 'pack', 'unpack', 'tiptoe', 'herald', 'unbox']); // these move faster
 const tickMs = () => (QUICK.has(frame.scene) ? 160 : 300);
 const FRAME_MS = 40;
 const RESTING_MS = 100; // slow scenes need fewer in-between poses
@@ -100,12 +102,19 @@ setTimeout(animate, FRAME_MS);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, peek = 0, festive, scarf, wear, seated, color, growth, things, name = '', narrow = false, side = 0, cloud = false }) {
+function setScene({ scene, flip, peek = 0, festive, scarf, costume, cheer, kit, outfit, seated, color, growth, things, name = '', narrow = false, side = 0, cloud = false, small = false, mark = null, sign = false, box = false }) {
+  frame.box = box;
+  frame.small = small;
+  frame.mark = mark;
+  label.classList.toggle('sign', sign);
   frame.flip = flip;
   frame.peek = peek;
   frame.festive = festive;
   frame.scarf = scarf;
-  frame.wear = wear;
+  frame.outfit = outfit;
+  frame.costume = costume;
+  frame.cheer = cheer;
+  frame.kit = kit;
   frame.seated = seated;
   frame.color = color;
   frame.growth = growth;
@@ -115,7 +124,7 @@ function setScene({ scene, flip, peek = 0, festive, scarf, wear, seated, color, 
   label.classList.toggle('narrow', narrow);
   canvas.style.left = `${side}px`; // the window is wider than the pet when the name is
   // The name is over the pet, also where it is drawn right of the middle of the scene.
-  const grid = GRIDS[scene];
+  const grid = gridOf({ scene, mark, box });
   const right = PET_RIGHT[scene] && PET_RIGHT[scene] * (frame.flip ? -1 : 1);
   const offCentre = right && (9 - grid.x + right) * cellScale(window.devicePixelRatio) / window.devicePixelRatio - grid.w * CELL / 2;
   label.style.left = right ? `calc(50% + ${offCentre}px)` : '';
@@ -191,12 +200,13 @@ function setClickThrough(on) {
   window.petHost.setClickThrough(on);
 }
 
-// x, y are CSS pixels from the window's top-left corner.
-function onPet({ x, y }) {
-  const GRID = GRIDS[frame.scene];
+// x, y are CSS pixels from the window's top-left corner; the answer is in cells of the grid.
+function cellAt({ x, y }) {
+  const GRID = gridOf(frame);
   const box = canvas.getBoundingClientRect();
-  return hitTest((x - box.left) / box.width * GRID.w + GRID.x, (y - box.top) / box.height * GRID.h + GRID.y, frame);
+  return [(x - box.left) / box.width * GRID.w + GRID.x, (y - box.top) / box.height * GRID.h + GRID.y];
 }
+const onPet = (point) => hitTest(...cellAt(point), frame);
 
 function endDrag() {
   if (!dragging) return;
@@ -208,6 +218,8 @@ function endDrag() {
 window.petHost.onCursor((point) => { if (!dragging) setClickThrough(!onPet(point)); });
 canvas.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 || !onPet({ x: e.clientX, y: e.clientY })) return;
+  // The box of an update is not the pet: a press shows what is new and drags nothing.
+  if (boxHit(...cellAt({ x: e.clientX, y: e.clientY }), frame)) return window.petHost.openBox();
   dragging = true;
   canvas.setPointerCapture(e.pointerId);
   window.petHost.setDragging(true);

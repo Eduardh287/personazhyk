@@ -1,6 +1,7 @@
 # Passive watcher. Prints one JSON line whenever something changes:
 #   screens: monitor rectangles, whether something covers each one fully and that window's handle
-#   fg:      executable path of the foreground window's process (nothing else about it) and its monitor
+#   fg:      executable path of the foreground window's process (nothing else about it), its monitor,
+#            and whether it is the desktop, another part of the system's shell or the pet's own window
 #   windows: rectangles of normal windows, topmost first (no titles, no contents)
 #   media:   app id and playback type of media sessions that are playing (no titles)
 #   display: does some program ask Windows to keep the screen on (a visible video does)
@@ -142,11 +143,27 @@ public static class Watch {
 
     string fg = "null";
     RECT front;
-    if (foreground != IntPtr.Zero && foreground != shell && GetWindowRect(foreground, out front)) {
+    if (foreground != IntPtr.Zero && GetWindowRect(foreground, out front)) {
       var info = new MONITORINFO();
       info.Size = Marshal.SizeOf(typeof(MONITORINFO));
       if (GetMonitorInfo(MonitorFromWindow(foreground, 2), ref info))
-        fg = "[" + Quote(ExePath(foreground)) + "," + Numbers(info.Monitor) + "]";
+      {
+        var kind = new StringBuilder(256);
+        GetClassName(foreground, kind, kind.Capacity);
+        string name = kind.ToString(), exe = "", where = "";
+        int pid;
+        GetWindowThreadProcessId(foreground, out pid);
+        if (foreground == shell || name == "Progman" || name == "WorkerW") where = "desktop";
+        else if (pid == ownPid) where = "own";
+        else if (Array.IndexOf(Shell, name) >= 0) where = "shell";
+        else {
+          exe = ExePath(foreground);
+          // Explorer is the taskbar and its menus too: only its folder windows and dialogs are a program.
+          if (exe.EndsWith("\\explorer.exe", StringComparison.OrdinalIgnoreCase) && name != "CabinetWClass" && name != "#32770")
+            where = "shell";
+        }
+        fg = "[" + Quote(exe) + "," + Numbers(info.Monitor) + ",\"" + where + "\"]";
+      }
     }
 
     uint state;

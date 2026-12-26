@@ -68,6 +68,16 @@
     testpass: desk, testfail: desk, nobattery: desk, levelup: desk, summary: desk, rainy: desk, sunny: desk, frosty: desk,
     joyful: desk, gloomy: desk,
     friends: { x: -26, y: -10, w: 70, h: 24 }, relatives: { x: -26, y: -10, w: 70, h: 24 },
+    // The way into compact mode and back.
+    pack: { x: -8, y: -10, w: 34, h: 24 }, unpack: { x: -8, y: -10, w: 34, h: 24 }, tiptoe: small, sign: small,
+    // A new version: the courier's parcel, the walk with the sign, the unpacking after an update.
+    parcel: { x: -26, y: -10, w: 70, h: 24 }, herald: small, unbox: { x: -8, y: -10, w: 34, h: 24 },
+    // «Не турбувати»: only the «?», no bug.
+    alert: desk,
+    // A game, by its genre (lib/themes.js).
+    gStrategy: { x: -15, y: -10, w: 48, h: 24 }, gColony: { x: -15, y: -10, w: 48, h: 24 },
+    gShooter: desk, gRpg: { x: -26, y: -10, w: 70, h: 24 }, gRacing: { x: -15, y: -10, w: 48, h: 24 },
+    gSurvival: { x: -15, y: -10, w: 48, h: 24 }, gHorror: desk, gSports: { x: -15, y: -10, w: 48, h: 24 }, gPuzzle: desk,
   };
   const GRID = GRIDS.stand;
 
@@ -82,7 +92,8 @@
   // the blinking lights.
   let festive = false;
   let scarfOn = false;
-  let item = ''; // the thing it wears, unlocked by levels
+  let outfit = null; // what it wears, unlocked by levels: { head, eyes, neck }
+  let costume = ''; // a whole costume over the three, or ''
   let beat = 0;
 
   // In-between poses. t is the time in ticks, with fractions: at whole ticks these give the poses
@@ -118,26 +129,65 @@
   ];
 
   const COAL_ITEM = '#2C2C2A';
-  // The things the levels unlock: on the pet's head or face. Under the santa hat only the glasses fit.
+  // The things the levels unlock, by the slot of the body they sit on.
   const ITEM_RECTS = {
-    bow: [[11, -1, 2, 2, '#D62B2B'], [14, -1, 2, 2, '#D62B2B'], [12.8, -0.5, 1.4, 1.2, '#F08CBB']],
-    cap: [[4, -1, 10, 2.5, '#4C8FE0'], [12, 0.5, 6, 1.2, '#2F5FA8'], [8.5, -2, 1.5, 1, '#FFFFFF']],
-    glasses: [[4.2, 3.4, 3.2, 0.5], [10.6, 3.4, 3.2, 0.5], [7.4, 4.4, 3.2, 0.5], [4.2, 3.9, 0.5, 3], [13.3, 3.9, 0.5, 3]]
-      .map((r) => [...r, COAL_ITEM]),
-    flower: [[2.5, -1, 3, 3, '#F08CBB'], [3.5, 0, 1, 1, '#EF9F27'], [5.5, 0.8, 1.5, 0.8, '#1D9E75']],
-    phones: [[3, -1, 12, 1, COAL_ITEM], [1, 0, 2, 4, '#EF9F27'], [15, 0, 2, 4, '#EF9F27']],
-    crown: [[6, -1, 6, 2, '#EF9F27'], [6, -2, 1.2, 1, '#EF9F27'], [8.4, -2, 1.2, 1, '#EF9F27'], [10.8, -2, 1.2, 1, '#EF9F27'],
-      [8.5, -0.4, 1, 0.9, '#E24B4A']],
+    head: {
+      bow: [[11, -1, 2, 2, '#D62B2B'], [14, -1, 2, 2, '#D62B2B'], [12.8, -0.5, 1.4, 1.2, '#F08CBB']],
+      cap: [[4, -1, 10, 2.5, '#4C8FE0'], [12, 0.5, 6, 1.2, '#2F5FA8'], [8.5, -2, 1.5, 1, '#FFFFFF']],
+      flower: [[2.5, -1, 3, 3, '#F08CBB'], [3.5, 0, 1, 1, '#EF9F27'], [5.5, 0.8, 1.5, 0.8, '#1D9E75']],
+      phones: [[3, -1, 12, 1, COAL_ITEM], [1, 0, 2, 4, '#EF9F27'], [15, 0, 2, 4, '#EF9F27']],
+      crown: [[6, -1, 6, 2, '#EF9F27'], [6, -2, 1.2, 1, '#EF9F27'], [8.4, -2, 1.2, 1, '#EF9F27'], [10.8, -2, 1.2, 1, '#EF9F27'],
+        [8.5, -0.4, 1, 0.9, '#E24B4A']],
+    },
+    eyes: {
+      glasses: [[4.2, 3.4, 3.2, 0.5], [10.6, 3.4, 3.2, 0.5], [7.4, 4.4, 3.2, 0.5], [4.2, 3.9, 0.5, 3], [13.3, 3.9, 0.5, 3]]
+        .map((r) => [...r, COAL_ITEM]),
+      shades: [[3.8, 3.6, 4, 2.8, COAL_ITEM], [10.2, 3.6, 4, 2.8, COAL_ITEM], [7.8, 4, 2.4, 0.6, COAL_ITEM],
+        [4.4, 4.1, 0.9, 0.7, '#B4B2A9'], [10.8, 4.1, 0.9, 0.7, '#B4B2A9']],
+    },
+    neck: {
+      scarf: [[2, 9, 14, 1.5, '#1D9E75'], [3.3, 10.5, 2.2, 1.5, '#1D9E75'], [3.3, 11, 2.2, 0.5, '#9FE1CB'],
+        ...[5, 8.5, 12].map((x) => [x, 9, 1, 1.5, '#9FE1CB'])],
+      bowtie: [[6.4, 8.8, 2, 2.2, '#D62B2B'], [9.6, 8.8, 2, 2.2, '#D62B2B'], [8.4, 9.3, 1.2, 1.2, '#8C2F55']],
+    },
   };
-  const worn = (face) => {
-    if (!Object.hasOwn(ITEM_RECTS, item)) return [];
-    if (item === 'glasses') return face === 'front' ? ITEM_RECTS.glasses : [];
-    return festive ? [] : ITEM_RECTS[item];
+  // Whole costumes, by the same slots: what is festive still sits over its own slot. Our own design:
+  // a masked warlord in plum, gold and teal.
+  const PLUM = '#7A1F4B';
+  const PLUM_DARK = '#541233';
+  const BRASS = '#D9A21B';
+  const MASK = '#1F1A24';
+  const GLOW = '#FFC23C';
+  const COSTUMES = {
+    warlord: {
+      head: () => [[8, -2, 2, 3, PLUM], [7, -1, 4, 1, PLUM_DARK], [5, 0.2, 8, 1.3, MASK], [8.3, 0.4, 1.4, 0.9, GLOW]],
+      eyes: () => [[3.5, 3.2, 11, 4, MASK], [4.8, 4.3, 2.2, 1.3, GLOW], [11, 4.3, 2.2, 1.3, GLOW], [8.4, 3.2, 1.2, 4, BRASS]],
+      neck: (face) => (face === 'back'
+        ? [[2, 6, 14, 6, PLUM], [4.5, 7, 1, 5, PLUM_DARK], [12.5, 7, 1, 5, PLUM_DARK], [2, 6, 14, 1.2, BRASS]]
+        : [[0.5, 2, 1, 3, BRASS], [1.5, 3.5, 1.2, 5, BRASS], [16.5, 2, 1, 3, BRASS], [15.3, 3.5, 1.2, 5, BRASS],
+          [2, 8.6, 14, 1.4, BRASS], [0, 9, 3, 3, PLUM], [15, 9, 3, 3, PLUM], [0, 9, 1, 3, PLUM_DARK], [17, 9, 1, 3, PLUM_DARK],
+          [7.8, 8.2, 2.4, 2.4, '#5BD1C9'], [8.5, 8.9, 1, 1, '#FFFFFF']]),
+    },
   };
+
+  // Is it seen on this side of the pet? The santa hat takes the head, and the present's scarf the neck.
+  const SEEN = {
+    head: () => !festive,
+    eyes: (face) => face === 'front',
+    neck: (face, scarfed, id) => !scarfed && (id !== 'bowtie' || face === 'front'),
+  };
+  // Everything of the wardrobe is drawn here and nowhere else. A whole costume takes the place of
+  // the three slots. bareEyes: the scene draws the eyes itself.
+  const attire = (face, scarfed, bareEyes) => ['neck', 'head', 'eyes'].flatMap((slot) => {
+    if (bareEyes && slot === 'eyes') return [];
+    if (Object.hasOwn(COSTUMES, costume)) return SEEN[slot](face, scarfed) ? COSTUMES[costume][slot](face) : [];
+    const id = outfit?.[slot];
+    return Object.hasOwn(ITEM_RECTS[slot], id) && SEEN[slot](face, scarfed, id) ? ITEM_RECTS[slot][id] : [];
+  });
 
   // The head and body, without legs. face: 'front', 'side' (half turned) or 'back'.
   // plain: no festive dress and no scarf, whatever the frame says.
-  function body({ face = 'front', blink = false, claws = [0, 0], look = 0, plain = false, wear = scarfOn && !plain } = {}) {
+  function body({ face = 'front', blink = false, claws = [0, 0], look = 0, plain = false, wear = scarfOn && !plain, bareEyes = false } = {}) {
     const eye = (x) => (blink ? [x, 5 + look, 2, 0.4, EYE] : [x, 4 + look, 1.5, 2.5 - look, EYE]);
     const marks = {
       front: [[8.5, 1, 1, 2, DARK], eye(5), eye(11)],
@@ -151,7 +201,7 @@
       ...marks[face],
       ...(festive && !plain ? holiday() : []),
       ...(wear ? scarf() : []),
-      ...(plain ? [] : worn(face)),
+      ...(plain ? [] : attire(face, wear, bareEyes)),
     ];
   }
 
@@ -216,6 +266,8 @@
   // another bubble of SAY; sayLeft: which side of the screen the bubble is on. rest: 'tea' or
   // 'phone' at its little table. sorry: told off.
   function manager({ tick = 0, t = tick, moving, paper, file, given = 0, scold, say, sayLeft, rest, sorry, blink, grey, flip }) {
+    const own = [outfit, scarfOn, costume]; // a manager wears nothing of the pet's
+    [outfit, scarfOn, costume] = [null, false, ''];
     const suit = (c) => (grey ? SUIT[c] ?? c : c);
     const step = moving ? swing(t) : 0;
     const shake = scold ? swing(t) : 0;
@@ -226,6 +278,7 @@
     const shut = blink || sorry;
     const bug = (moving ? profile({ blink: shut, claws }) : body({ blink: shut, claws, look: sorry ? 1 : 0 }))
       .map(([x, y, w, h, c]) => [x, y, w, h, suit(c)]);
+    [outfit, scarfOn, costume] = own;
     const coat = [
       [2, 7, 14, 4, JACKET], [front - 2.5, 7, 5, 1, '#FFFFFF'], [front - 1.5, 8, 3, 1, '#FFFFFF'], [front - 0.5, 9, 1, 0.5, '#FFFFFF'],
       [front - 0.5, 7, 1, 0.8, TIE], [front - 0.8, 7.8, 1.6, 2.4, TIE], [front - 0.4, 10.2, 0.8, 0.6, TIE],
@@ -245,10 +298,53 @@
     ];
   }
 
+  // What it still wears at its laptop during a game, seen from behind: just back from the battlefield
+  // or the command post. By the scene of the game's genre.
+  const commandCap = () => [
+    [4, -1, 10, 2.4, '#556B2F'], [4, 0.9, 10, 0.8, '#2C2C2A'], [8, 0.9, 2, 0.8, '#EF9F27'],
+    [2, 6, 3.5, 1.2, '#EF9F27'], [12.5, 6, 3.5, 1.2, '#EF9F27'], // shoulder straps
+  ];
+  // Something long slung across its back, from the lower left to the upper right.
+  const slung = (color, w) => Array.from({ length: 8 }, (_, i) => [4 + i * 1.3, 8 - i * 0.9, w, 1.3, color]);
+  const KITS = {
+    gStrategy: commandCap,
+    gColony: commandCap,
+    gShooter: () => [
+      [3, -1, 12, 3.6, '#556B2F'], [6, -2, 6, 1, '#556B2F'], [2, 2.2, 14, 1, '#3D4F22'],
+      ...slung('#2C2C2A', 1.8), [3.5, 8, 2.5, 2.5, '#7A4A0C'], // the rifle and its stock
+      [4, 0, 1.5, 1, '#8A7446'], [13, 5, 1.8, 1.2, '#6B5B3E'], [3, 4.5, 1.2, 0.8, '#6B5B3E'], // dirt
+    ],
+    gRpg: () => [
+      [2, 5, 14, 6, '#8C2F3A'], [5, 6, 1, 5, '#6E222C'], [12, 6, 1, 5, '#6E222C'], [2, 5, 14, 0.8, '#EF9F27'],
+      ...slung('#D3D1C7', 1.2), [13.2, 0.2, 3.5, 1, '#EF9F27'], [15.6, -1.4, 1.2, 1.8, '#7A4A0C'], // the sword
+    ],
+    gRacing: () => [
+      [3, -1, 12, 6, '#E24B4A'], [5, -2, 8, 1, '#E24B4A'], [8, -2, 2, 7, '#FFFFFF'], [3, 4, 12, 1, '#2C2C2A'],
+      [2, 8, 14, 3, '#E24B4A'], [2, 8, 14, 0.8, '#FFFFFF'],
+    ],
+    gSurvival: () => [
+      [3, -1, 12, 2.8, '#EF9F27'], [2, 1.4, 14, 0.8, '#C98B1E'], [2.5, 2.2, 13, 0.6, '#2C2C2A'],
+      [6, -2.5, 6, 1.5, '#EF9F27'], [11.5, -3.4, 2, 1.4, '#FFF3B0'], // the lamp, shining forward
+      ...slung('#B9771C', 1.2), [12, 0.6, 5, 1.2, '#55544F'], [16, 1.8, 1, 1.4, '#55544F'], // the pickaxe
+    ],
+    gHorror: () => [
+      [1, 4.5, 16, 7, '#3B4A8C'], [3, 3.5, 12, 1.2, '#3B4A8C'], [5, 4.5, 1.2, 7, '#5566B0'], [12, 4.5, 1.2, 7, '#5566B0'],
+    ],
+    gSports: () => [
+      [2, 4, 14, 7, '#1D9E75'], [2, 4, 14, 0.7, '#FFFFFF'], [2, 1.4, 14, 1.2, '#FFFFFF'],
+      [6.5, 5, 0.9, 3, '#FFFFFF'], [9, 5, 2.6, 0.7, '#FFFFFF'], [9, 7.3, 2.6, 0.7, '#FFFFFF'], // 10
+      [9, 5, 0.7, 3, '#FFFFFF'], [10.9, 5, 0.7, 3, '#FFFFFF'],
+    ],
+    gPuzzle: () => [
+      [2, 4, 14, 0.7, '#2C2C2A'], [1, 4, 1.2, 2, '#2C2C2A'], [15.8, 4, 1.2, 2, '#2C2C2A'], // the glasses' arms
+      [14.5, 0.5, 1, 3.5, '#EF9F27'], [14.5, -0.3, 1, 0.8, '#F08CBB'], // a pencil behind its ear
+    ],
+  };
+
   // Third-person view: the laptop and desk are farthest, then the bug, then its chair.
   // turn: 0 = back to the user (working), 1 = half turned, 2 = facing the user (asking).
   // empty: the pet is not there yet.
-  function atDesk({ scene, tick = 0, t = tick, blink = false, turn = 0, peek = 0, empty = false }) {
+  function atDesk({ scene, tick = 0, t = tick, blink = false, turn = 0, peek = 0, empty = false, mark, kit }) {
     const asking = scene === 'ask';
     const facing = asking ? turn : 0;
     const scroll = facing ? 0 : Math.floor(tick / 2);
@@ -265,15 +361,17 @@
     // A video plays while Claude works: now and then it turns its head to look, hands still.
     const glance = peek && !facing && scene !== 'ask' && tick % 20 >= 13 && tick % 20 < 18;
     const claws = facing || glance ? [0, 0] : [swing(t), lerp(1 - swing(t), -4, sip)];
+    // The game is above a holiday and the things worn: nothing but its kit.
+    const worn = !asking && Object.hasOwn(KITS, kit);
     const turned = glance ? (peek < 0 ? body({ face: 'side', claws }) : profile({ claws }))
-      : body({ face: ['back', 'side', 'front'][facing], blink: facing === 2 && blink, claws });
+      : [...body({ face: ['back', 'side', 'front'][facing], blink: facing === 2 && blink, claws, plain: worn }), ...(worn ? KITS[kit]() : [])];
     const bug = empty ? [] : move(turned, shake, 0);
     return [
       [-2, -10, 22, 13, '#888780'], [-1, -9, 20, 11, '#2C2C2A'], ...lines,
       [1, 3, 16, 2, '#B4B2A9'],
       [-3, 5, 24, 2, '#B9771C'], [-2, 7, 1.5, 7, '#7A4A0C'], [18.5, 7, 1.5, 7, '#7A4A0C'],
       ...(facing ? [...chair, ...bug, [6, 11, 1, 2, DARK], [11, 11, 1, 2, DARK]] : [...bug, ...chair]),
-      ...(asking && facing === 2 ? question(t) : []),
+      ...(asking && facing === 2 && !mark ? question(t) : []),
       ...(tired ? [
         ...can(-2.5, 1.5), [0, 4, 2.5, 1, '#1D9E75'], // an empty one and a crushed one
         ...(drinking ? can(15.5 + shake, -1) : can(18, 1.5)),
@@ -482,7 +580,7 @@
   };
 
   // Claude has been waiting for an answer for a while: a letter to read meanwhile.
-  function letter({ tick = 0, t = tick, dy = 0, blink }) {
+  function letter({ tick = 0, t = tick, dy = 0, blink, mark }) {
     const line = Math.floor(tick / 4) % 3;
     return [
       ...legs(dy), ...move(body({ blink, look: 1, claws: [3, 3] }), 0, dy),
@@ -492,7 +590,7 @@
         [2.5, 9, 2, 2, DARK], [13.5, 9, 2, 2, DARK],
       ], 0, dy),
       [-3, 11, 5, 3, '#888780'], [-2.5, 11.5, 4, 2, '#F1EFE8'], [-1, 12, 1, 1, '#E24B4A'], // its envelope
-      ...question(t),
+      ...(mark ? [] : question(t)),
     ];
   }
 
@@ -1140,7 +1238,7 @@
         .map((r) => [...r, EYE]);
       return [
         ...legs(0),
-        ...move([...body({ claws: [2, 2] }).filter(([, , , , c]) => c !== EYE), ...cross(4.5), ...cross(11), [7.5, 8, 3, 0.7, EYE]], sway, 0),
+        ...move([...body({ claws: [2, 2], bareEyes: true }).filter(([, , , , c]) => c !== EYE), ...cross(4.5), ...cross(11), [7.5, 8, 3, 0.7, EYE]], sway, 0),
         ...(solid ? [] : stars(t)),
       ];
     },
@@ -1576,19 +1674,395 @@
     },
   };
 
+  // While a game is on: a scene by its genre. solid: only the pet itself catches the mouse.
+  const OLIVE = '#556B2F';
+  const SAND = '#C2A56B';
+  const SKIN_PAPER = '#EFE2B8';
+
+  // The flag it waves when it cheers.
+  const gameFlag = (t) => {
+    const up = -2 * swing(t);
+    return [[18.6, -7 + up, 0.6, 11, WOOD_DARK], [19.2, -7 + up + swing(t) * 0.5, 1.8, 3.5, RED]];
+  };
+
+  // A small bug in a manager's jacket and tie, its left side at x. raised: how high it jumps.
+  function clerk(x, color, { size = 0.6, claws = [0, 0], step, blink, raised = 0, coat = JACKET } = {}) {
+    const lift = step === undefined ? [0, 0] : [step, 1 - step];
+    const bug = [
+      ...[3, 6, 11, 14].map((at, i) => [at, 11, 1, 3 - lift[i % 2], DARK]),
+      ...body({ blink, claws, plain: true }),
+      [2, 7.6, 14, 3.4, coat], [7, 7.6, 4, 1, WHITE], [8.4, 8.2, 1.2, 2.6, TIE],
+    ];
+    const swapped = swaps(color);
+    return bug.map(([i, j, w, h, c]) => [round(x + i * size), round(14 - raised - (14 - j) * size), round(w * size), round(h * size), swapped[c] ?? c]);
+  }
+
+  // The table with a map and little figures; the officer in a cap, with a cigar, gives orders.
+  function command(frame, mutiny) {
+    const { tick = 0, t = tick, dy = 0, blink, solid } = frame;
+    const order = gate(t, 16, 4, 10);
+    const me = [
+      ...legs(dy),
+      ...move([
+        ...body({ blink, claws: [0, -4 * order] }),
+        [4, -1, 10, 2.4, OLIVE], [3, 1, 12, 0.7, COAL], [8, -0.7, 2, 1.3, GOLD],
+        [9.5, 7.6, 4.5, 1, '#8A5A2B'], [14, 7.6, 0.9, 1, ASK],
+      ], 0, dy),
+    ];
+    if (solid) return me;
+    const salute = -4 * gate(t, 16, 6, 12);
+    const rage = mutiny && tick % 40 >= 20;
+    const run = keys([22, 20.8, 22, 21.2], t, 3);
+    const thrown = [0, 1, 2].flatMap((i) => {
+      const p = ((t + i * 3.3) % 10) / 10;
+      return folders(round(lerp(-9, 12, p)), round(2 - Math.sin(p * Math.PI) * 9));
+    });
+    return [
+      ...clerk(-14, 'orange', {
+        blink, claws: rage ? [-4 * swing(t), -4 * (1 - swing(t))] : [0, salute], raised: rage ? 2 * swing(t * 2) : 0,
+      }),
+      ...clerk(run, 'green', { blink, step: swing(t * 2), claws: [2, -1] }),
+      ...folders(round(run - 0.5), 5),
+      ...me,
+      ...[-3, 19.5].map((x) => [x, 10.5, 1.5, 3.5, WOOD_DARK]), [-3, 9.5, 24, 1.2, WOOD],
+      [-2, 8.5, 22, 1, SKIN_PAPER], [0, 8.5, 4, 1, '#9FE1CB'], [13, 8.5, 5, 1, WATER],
+      [1, 6.8, 1.2, 1.7, RED], [1, 6.3, 1.2, 0.7, RED], [4 + swing(t / 4), 7.3, 1.2, 1.2, '#4C8FE0'],
+      [15, 7, 1.2, 1.5, '#4C8FE0'], [17.5 - swing(t / 4), 7.5, 1.2, 1, RED],
+      // smoke from the cigar
+      ...[0, 1].map((i) => [15 + i, 6 - ((t + i * 3) % 6) * 0.8, 1, 1, PALE]),
+      ...(order === 1 && !rage ? bang(19, -8) : []),
+      ...(rage ? [...bang(-9, -9), ...bang(-6.5, -9), ...thrown] : []),
+    ];
+  }
+
+  const GAMES = {
+    gStrategy: (frame) => command(frame, false),
+    gColony: (frame) => command(frame, true),
+    // Behind sandbags, peeking out now and then.
+    gShooter({ tick = 0, t = tick, blink, solid }) {
+      const up = gate(t, 24, 9, 17);
+      const down = lerp(3, -1, up);
+      const bags = [0, 1, 2].flatMap((row) => Array.from({ length: 4 }, (_, i) => {
+        const x = -3 + i * 6 + (row === 1 ? 1 : 0);
+        return [[x, 7.4 + row * 2.2, row === 1 ? 5 : 5.8, 2, SAND], [x, 9 + row * 2.2, row === 1 ? 5 : 5.8, 0.4, '#8A7446']];
+      }).flat());
+      return [
+        ...move([
+          ...body({ blink }),
+          [3, -1, 12, 2.6, OLIVE], [2, 1.2, 14, 0.8, '#3D4F22'], [6, -2, 6, 1, OLIVE],
+          [11, 7.4, 3, 1.8, WOOD_DARK], [13, 7.4, 8, 1.1, COAL], [15, 8.5, 1.2, 1.8, COAL],
+        ], 0, down).filter(([, y, , h]) => y + h <= 14),
+        ...(solid ? [] : bags),
+      ];
+    },
+    // Cloak and sword by a campfire; the party is a mage, an archer and a healer.
+    gRpg({ tick = 0, t = tick, dy = 0, blink, solid }) {
+      const me = [
+        [1, 3 + dy, 16, 9, '#8C2F3A'], [0, 10 + dy, 18, 2.5, '#8C2F3A'],
+        ...legs(dy),
+        ...move([
+          ...body({ blink, claws: [0, -2] }),
+          [2, 8.6, 14, 1, '#8C2F3A'], [8, 8.4, 2, 1.8, GOLD],
+          [17, -3, 1, 7, '#D3D1C7'], [16, 3.8, 3, 0.8, GOLD], [17, 4.6, 1, 1.6, WOOD_DARK],
+        ], 0, dy),
+      ];
+      if (solid) return me;
+      const flame = swing(t);
+      const nod = (i) => -0.6 * swing((t + i * 3) / 3);
+      const bob = (i) => (tick + i * 7) % 23 === 0;
+      return [
+        ...clerk(-25, 'blue', { blink: blink || bob(1), coat: '#4B2A86', raised: -nod(1) }),
+        // the mage's pointed hat and staff
+        [-23, 4.6, 7.2, 0.8, '#4B2A86'], [-21.8, 2.6, 4.8, 2, '#4B2A86'], [-20.6, 0.6, 2.4, 2, '#4B2A86'], [-20, 1.8, 1, 1, GOLD],
+        [-14.6, 3, 0.7, 11, WOOD_DARK], [-15.3, 1.2 + nod(1), 2, 2, tick % 6 < 3 ? '#5DCAA5' : WATER],
+        ...clerk(-13, 'green', { blink: blink || bob(2), coat: '#3F5D3A', raised: -nod(2) }),
+        // the archer's cap and bow
+        [-11.4, 5, 8, 1, '#2F4A2A'], [-9.5, 3.8, 4.5, 1.2, '#2F4A2A'], [-5.4, 2.6, 0.7, 2.4, RED],
+        [-2, 6, 0.7, 7, WOOD], [-2.8, 5.4, 0.9, 1, WOOD], [-2.8, 12.6, 0.9, 1, WOOD],
+        ...me,
+        ...clerk(31, 'yellow', { blink: blink || bob(3), coat: WHITE, raised: -nod(3) }),
+        // the healer's cap and potion
+        [33.4, 4.2, 6, 1.8, WHITE], [35.9, 4.3, 1, 1.6, RED], [35.1, 4.6, 2.6, 0.9, RED],
+        [29, 9, 2.4, 3, '#D4537E'], [29.6, 7.8, 1.2, 1.2, PALE],
+        // the fire
+        [21, 12.8, 8, 1.2, WOOD_DARK], [22, 11.8, 6, 1.2, WOOD],
+        [22.5, 8.5 + flame, 5, 3.5 - flame, ASK], [23.5, 7 + flame * 2, 2.5, 4.8 - flame * 2, GOLD], [24.3, 9.5, 1.4, 2.3, '#FAC775'],
+        ...[0, 1].map((i) => [23 + i * 3, 6 - ((t + i * 4) % 8), 0.6, 0.6, GOLD]),
+      ];
+    },
+    // At the wheel in its car, while the pit crew change the wheels.
+    gRacing({ tick = 0, t = tick, dy = 0, blink, solid }) {
+      const turn = keys([-1, 0, 1, 0], t, 2);
+      const me = [
+        ...move([
+          ...body({ blink, claws: [1 - turn, 1 + turn] }),
+          [3, -1, 12, 3.4, RED], [5, -2, 8, 1, RED], [3, 1.4, 12, 1, COAL], [8, -2, 2, 3.4, WHITE],
+        ], 0, dy),
+      ];
+      const ring = [
+        [6, 6.6, 6, 1, COAL], [5, 7.4, 1.2, 3, COAL], [11.8, 7.4, 1.2, 3, COAL], [6, 10, 6, 1, COAL],
+        [6 + turn, 8.4, 6, 0.8, METAL], [8.4 + turn, 7.6, 1.2, 2.4, METAL],
+      ];
+      const car = [
+        [-3, 9.5, 24, 3, RED], [-3, 9.5, 24, 0.7, '#F08C8B'], [6, 9.5, 6, 3, WHITE], [8.2, 10.2, 1.8, 1.6, COAL],
+        [-4, 8, 2, 1.8, COAL], [20, 10.5, 2, 2, GOLD],
+      ];
+      const wheel = (x, y) => [[x, y, 4, 3, COAL], [x + 1.2, y + 0.9, 1.6, 1.2, PALE]];
+      if (solid) return [...me, ...ring, ...car];
+      const swapping = gate(t, 20, 6, 14);
+      return [
+        ...me, ...ring, ...car, ...wheel(14.5, 11),
+        ...wheel(round(lerp(-0.5, -6, swapping)), 11),
+        // one brings the new wheel, one works the gun
+        ...clerk(round(lerp(-14.5, -13, swing(t / 2))), 'orange', { blink, claws: [0, -1] }),
+        ...wheel(round(lerp(-6, -0.5, swapping)), round(lerp(7.5, 7, swing(t)))),
+        ...clerk(22, 'green', { blink, claws: [1, -1] }),
+        [19 + swing(t * 3) * 0.6, 11.6, 3.5, 1, METAL], [21.5 + swing(t * 3) * 0.6, 11.2, 1.5, 2.4, GOLD],
+      ];
+    },
+    // A helmet with a lamp and a pickaxe; a little house goes up piece by piece.
+    gSurvival({ tick = 0, t = tick, dy = 0, blink, solid }) {
+      const hit = swing(t);
+      const swinging = [
+        [-1 - hit, 2 + hit * 5, 1.2, 1.2, WOOD], [-hit * 0.5, 3 + hit * 4, 1.2, 1.2, WOOD], [1, 4 + hit * 3, 1.2, 1.2, WOOD],
+        [-3 - hit, 1.5 + hit * 6, 4, 1.2, METAL], [-3 - hit, 2.7 + hit * 6, 1.2, 1.2, METAL],
+      ];
+      const me = [
+        ...legs(dy),
+        ...move([
+          ...body({ blink, claws: [-3 + hit * 4, 0] }),
+          [3, -1, 12, 2.6, GOLD], [2, 1.2, 14, 0.8, '#C98B1E'], [7.5, -1.6, 3, 2, METAL], [8.2, -1.1, 1.6, 1.2, '#FFF3B0'],
+        ], 0, dy),
+      ];
+      if (solid) return me;
+      const house = [
+        [[21, 13, 12, 1, GREY]],
+        [[21, 11, 12, 2, WOOD]], [[21, 9, 12, 2, '#C98B4B']], [[21, 7, 12, 2, WOOD]], [[21, 5, 12, 2, '#C98B4B']],
+        [[23, 9, 3, 4, WOOD_DARK], [25.2, 11, 0.6, 0.6, GOLD]],
+        [[28, 7, 3.5, 3, WATER], [29.5, 7, 0.5, 3, WHITE]],
+        [[20, 3, 13, 2, '#A3213A']], [[22, 1, 9.5, 2, RED]], [[24, -1, 5.5, 2, '#A3213A']],
+        [[30, -2, 2, 5, METAL]],
+      ];
+      const built = Math.floor(tick / 12) % (house.length + 5);
+      return [
+        ...me, ...swinging,
+        [-12, 10, 6, 4, GREY], [-10, 8.5, 4, 1.5, GREY], [-9, 11, 2, 1, PALE],
+        ...(hit > 0.7 ? [[-6, 7.5, 0.8, 0.8, PALE], [-5, 9, 0.6, 0.6, GREY]] : []),
+        ...house.slice(0, built).flat(),
+        ...(built >= house.length ? [0, 1].map((i) => [30.5 + i * 0.6, -4 - ((t / 2 + i * 2) % 4), 1.4, 1.2, PALE]) : []),
+        // the lamp's light
+        [11, -3, 2, 0.8, '#FFF3B0'], [13.5, -4.5, 2.5, 0.8, '#FFF3B0'], [16.5, -6, 3, 0.8, '#FFF3B0'],
+      ];
+    },
+    // Trembling under a blanket with a torch.
+    gHorror({ tick = 0, t = tick, blink, solid }) {
+      const shake = 0.8 * swing(t * 3) - 0.4;
+      const cloth = '#3B4A8C';
+      const me = move([
+        ...legs(0),
+        ...body({ blink: blink || tick % 14 > 11, look: -0.5 }),
+        [1, -1, 16, 3.6, cloth], [3, -2, 12, 1, cloth], [0, 1, 3, 13, cloth], [15, 1, 3, 13, cloth],
+        [3, 7.5, 12, 6.5, cloth], [5, -1, 1.2, 3, '#5566B0'], [6, 8, 1.2, 6, '#5566B0'], [12, 7.5, 1.2, 6.5, '#5566B0'],
+        [14, 8.6, 3, 1.8, DARK], [15.5, 8, 3.5, 1.6, COAL], [18.5, 7.4, 1.2, 2.8, METAL],
+      ], round(shake), 0);
+      if (solid) return me;
+      const sweep = keys([0, -1, -2, -1], t, 4);
+      return [
+        ...me,
+        [19.8, 7.8 + sweep * 0.3, 1.2, 1.8, '#FFF3B0'], [20, 5.5 + sweep, 1, 1.4, '#FFF3B0'],
+        ...(tick % 24 > 15 ? [[-3, -8, 1.2, 1.2, RED], [-0.6, -8, 1.2, 1.2, RED]] : []),
+        ...(tick % 16 > 12 ? [[18.5, 1 + (t % 2), 1, 1.6, WATER]] : []),
+      ];
+    },
+    // In its kit, keeping the ball up; the director referees with a whistle.
+    gSports({ tick = 0, t = tick, blink, solid }) {
+      const kick = swing(t / 2);
+      const hop = -1.5 * gate(t, 12, 2, 4);
+      const me = [
+        ...legs(hop),
+        ...move([
+          ...body({ blink, claws: [-2 * kick, -2 * (1 - kick)] }),
+          [2, 7.5, 14, 3.5, GREEN], [2, 7.5, 14, 0.7, WHITE], [8.5, 8.6, 1, 2, WHITE], [2, 1, 14, 1.4, WHITE],
+        ], 0, hop),
+      ];
+      if (solid) return me;
+      const y = round(lerp(11, 3, Math.sin(((t % 6) / 6) * Math.PI)));
+      const whistle = tick % 20 >= 14;
+      return [
+        ...me,
+        [-6, y, 3, 3, WHITE], [-7, y + 0.7, 5, 1.6, WHITE], [-5, y + 1, 1, 1, COAL],
+        ...clerk(21, 'purple', { size: 0.65, blink, coat: WHITE, claws: [whistle ? -2 : 0, whistle ? -5 : 0] }).map(([x, j, w, h, c]) => [x, j, w, h, SUIT[c] ?? c]),
+        ...[24.5, 27, 29.5].map((x) => [x, 9, 1, 2.2, COAL]),
+        ...(whistle ? [[20.5, 8.2, 2.4, 1.6, GOLD], ...note(19.5, -1 - swing(t)), [29, 2, 0.6, 2, ASK]] : [[24, 10.2, 2, 1.4, GOLD]]),
+      ];
+    },
+    // Glasses on, scratching its head over a puzzle, until a light bulb comes on.
+    gPuzzle({ tick = 0, t = tick, dy = 0, blink, solid }) {
+      const lit = tick % 30 >= 20;
+      const scratch = lit ? -4 : -5.5 - swing(t * 2);
+      const me = [...legs(dy), ...move([...body({ blink, look: lit ? -0.5 : 0, claws: [2, scratch] }), ...glasses], 0, dy)];
+      if (solid) return me;
+      return [
+        ...me,
+        [-3, 10, 5, 4, WATER], [-1, 8.8, 1.5, 1.2, WATER], [-2, 6, 4, 4, GOLD], [2, 7.2, 1.2, 1.5, GOLD],
+        [18, -8, 3, 3.5, lit ? GOLD : PALE], [18.5, -4.5, 2, 1.2, GREY],
+        ...(lit ? [[19.2, -10, 0.6, 1.5, GOLD], [15.8, -6.5, 1.6, 0.6, GOLD], [16.4, -9, 0.8, 0.8, GOLD]] : []),
+      ];
+    },
+  };
+
+  // Compact mode. PACKING: ticks the folding of the table takes.
+  const PACKING = 6;
+  // The family folds the table into a suitcase and leaves with it, a manager peeking from the edge.
+  // p: 0..1 of it; unfolding runs it backwards.
+  function folding({ tick = 0, t = tick, blink }, p) {
+    const folded = p >= 0.35;
+    const gone = ease(clamp((p - 0.45) / 0.55));
+    const x = lerp(18, 23, gone);
+    const out = round(keys([-2, 8, 8, -2], clamp(p) * 2.99)); // how much of the manager shows
+    const boss = move(manager({ tick, t, blink }), out - 24, 0)
+      .filter(([left, , w]) => left + w > -8)
+      .map(([left, y, w, h, c]) => [round(Math.max(-8, left)), y, round(w + Math.min(0, left + 8)), h, c]);
+    return [
+      ...boss,
+      ...legs(0), ...body({ blink, claws: [0, -2 * swing(t)] }),
+      ...(folded
+        ? (p < 0.9 ? [[x - 1, 10, 4, 3.5, '#B9542B'], [x, 9, 2, 1, COAL], [x - 1, 11.5, 4, 0.5, WOOD_DARK]] : [])
+        : [[18, 9, lerp(8, 3, p / 0.35), 1.5, WOOD], [18.5, 10.5, 1, 3.5, WOOD_DARK], [lerp(24, 19.5, p / 0.35), 10.5, 1, 3.5, WOOD_DARK]]),
+      ...(p < 0.9 ? relative('brother', lerp(19, 20, gone), { size: 0.3, dy: -0.6 * swing(t), ground: folded ? 9 : 14, raised: 0 }) : []),
+    ];
+  }
+
+  const QUIET = {
+    // With the box of an update and no question there is only the box.
+    alert: ({ mark, box }) => (mark?.ask || !box ? markRects(mark?.ask ? mark : { ask: {} }) : []),
+    pack: (frame) => folding(frame, clamp((frame.t ?? frame.tick ?? 0) / PACKING)),
+    unpack: (frame) => folding(frame, 1 - clamp((frame.t ?? frame.tick ?? 0) / PACKING)),
+    // On the tips of its toes, a foot at a time.
+    tiptoe({ tick = 0, t = tick, blink }) {
+      const step = swing(t);
+      return [
+        ...[3, 6, 11, 14].map((x, i) => [x, 10, 1, 4 - 1.5 * (i % 2 ? step : 1 - step), DARK]),
+        ...move(profile({ blink }), 0, -1),
+      ];
+    },
+    // Holding up a small board; the words are the label over it.
+    sign({ tick = 0, dy = 0, blink }) {
+      return [
+        ...legs(dy), ...move(body({ blink, claws: [0, -4] }), 0, dy),
+        [16.6, -1, 0.8, 8, WOOD_DARK], [10, -3, 8, 2, WOOD], [10.5, -2.5, 7, 0.4, PALE],
+      ];
+    },
+  };
+
+  // A new version. The box with a bow, 6 cells wide and 5 high.
+  const parcelBox = (x, y) => [[x, y + 1, 6, 4, '#C98B4B'], [x, y + 1, 6, 1, WOOD], [x + 2.5, y + 1, 1, 4, RED],
+    [x + 1.3, y, 1.5, 1, RED], [x + 3.2, y, 1.5, 1, RED]];
+  // The courier's cap over a manager's head.
+  const courierCap = [[3, -2, 12, 2.5, '#C9302C'], [12, 0, 6, 1, '#8C1F1C']];
+  const signBoard = [[16.6, -1, 0.8, 8, WOOD_DARK], [10, -3, 8, 2, WOOD], [10.5, -2.5, 7, 0.4, PALE]];
+
+  const DELIVERY = {
+    // A manager in a courier's cap walks in with the box, hands it over; the pet takes up the sign.
+    parcel({ tick = 0, t = tick, dy = 0, blink }) {
+      const at = t % 24;
+      const come = ease(clamp(at / 6));
+      const given = ease(clamp((at - 6) / 3));
+      const glad = at >= 9 && at < 12;
+      const signed = at >= 12;
+      const hop = glad ? -2 * swing(t) : 0;
+      const x = lerp(-26, -20, come);
+      return [
+        ...move([...manager({ tick, t, blink, moving: come < 1 }), ...courierCap], x, 0),
+        ...legs(glad ? hop : dy), ...move(body({ blink, claws: signed ? [0, -4] : glad ? [-4, -4] : [0, 0] }), 0, glad ? hop : dy),
+        ...(signed ? signBoard : []),
+        ...parcelBox(lerp(x + 14, -10, given), 9),
+        ...(glad ? heart(18, -5) : []),
+      ];
+    },
+    // Walking with the board held up.
+    herald({ tick = 0, t = tick, blink }) {
+      const step = swing(t);
+      return [
+        ...[3, 6, 11, 14].map((x, i) => [x, 11, 1, 3 - (i % 2 ? step : 1 - step), DARK]),
+        ...move(body({ blink, claws: [0, -4] }), 0, -0.5 * step), ...signBoard,
+      ];
+    },
+    // After an update: the lid goes up, confetti falls.
+    unbox({ tick = 0, t = tick, blink, solid }) {
+      const open = ease(clamp((t - 2) / 3));
+      const hop = open === 1 ? -2 * swing(t) : 0;
+      const box = parcelBox(19, 9);
+      return [
+        ...legs(hop), ...move(body({ blink, claws: open === 1 ? [-4, -4] : [0, 2 * swing(t * 2)] }), 0, hop),
+        // Shut, then only the box itself with its lid flown up.
+        ...(open === 0 ? box : [box[0], [18.5, 9 - 7 * open, 7, 1.2, WOOD], [20, 8.2 - 7 * open, 1.5, 0.8, RED],
+          [22.5, 8.2 - 7 * open, 1.5, 0.8, RED]]),
+        ...(solid || open < 1 ? [] : falling(t, [-7, -3, 1, 6, 11, 16, 20, 23], [RED, GOLD, GREEN, '#4C8FE0', '#F08CBB'], 0.8)),
+      ];
+    },
+  };
+
+  // The box beside the pet while an update waits: at the left edge, never mirrored or repainted.
+  const BOX_EDGE = -10;
+  const boxAt = (frame) => [gridOf(frame).x, 9];
+  // Is the point on that box?
+  function boxHit(px, py, frame = {}) {
+    if (!frame.box) return false;
+    const [x, y] = boxAt(frame);
+    return px >= x && px < x + 6 && py >= y && py < y + 5;
+  }
+
+  // The marks of compact mode, over the bug's right shoulder. mark: { ask: { color, count } } while
+  // a session waits (color: of its project), or { done: true }.
+  const DIGITS = { // 3 x 5, row by row
+    2: '111001111100111', 3: '111001111001111', 4: '101101111001001', 5: '111100111001111',
+    6: '111100111101111', 7: '111001001001001', 8: '111101111101111', 9: '111101111001111',
+  };
+  function markRects({ ask, done }) {
+    if (ask) {
+      const ink = (PALETTES[ask.color] ?? PALETTES.purple).dark;
+      const bubble = verdict([[15.5, -8.5, 3, 1], [17.5, -7.5, 1, 1], [16.5, -6.5, 1, 1.5], [16.5, -4, 1, 1]].map((r) => [...r, ink]));
+      if (!(ask.count > 1)) return bubble;
+      const digit = [...DIGITS[Math.min(9, ask.count)]]
+        .flatMap((on, i) => (on === '1' ? [[17 + (i % 3), -2 + Math.floor(i / 3), 1, 1, WHITE]] : []));
+      return [...bubble, [16, -3, 5, 7, ink], ...digit];
+    }
+    return done ? verdict(TICK) : [];
+  }
+
+  // The visible area of a frame: a mark needs the room over the bug that the desk has, and the box
+  // of an update the room to the left.
+  function gridOf({ scene, mark, box }) {
+    let grid = GRIDS[scene];
+    if (box && grid.x > BOX_EDGE) grid = { ...grid, x: BOX_EDGE, w: 18 - 2 * BOX_EDGE };
+    if (!mark) return grid;
+    const x = Math.min(grid.x, desk.x);
+    const y = Math.min(grid.y, desk.y);
+    return { ...grid, x, y, w: 18 - 2 * x, h: 14 - y + (grid.below ?? 0) };
+  }
+
   // Returns [x, y, w, h, color] rectangles. dy (<= 0) lifts the body; flip mirrors the picture.
   function petRects(frame = {}) {
     festive = Boolean(frame.festive);
     scarfOn = Boolean(frame.scarf);
-    item = frame.wear ?? '';
+    outfit = frame.outfit ?? null;
+    costume = frame.costume ?? '';
+    // A game's scene is dressed by its genre alone.
+    const themed = Object.hasOwn(GAMES, frame.scene);
+    if (themed) [festive, scarfOn, outfit, costume] = [false, false, null, ''];
     // tick may have a fraction: what switches goes by whole ticks, what moves goes by t.
     const t = frame.t ?? frame.tick ?? 0;
     const whole = { ...frame, t, tick: Math.floor(t) };
     beat = Math.floor(whole.tick / 3);
-    const rects = frame.flip ? mirror(scenery(whole)) : scenery(whole);
-    if (!frame.color || frame.color === 'purple') return rects;
-    const swap = swaps(frame.color);
-    return rects.map(([x, y, w, h, c]) => [x, y, w, h, swap[c] ?? c]);
+    let rects = frame.flip ? mirror(scenery(whole)) : scenery(whole);
+    if (frame.color && frame.color !== 'purple') {
+      const swap = swaps(frame.color);
+      rects = rects.map(([x, y, w, h, c]) => [x, y, w, h, swap[c] ?? c]);
+    }
+    if (frame.box) rects = [...rects, ...parcelBox(...boxAt(frame))];
+    // The mark is never mirrored or repainted. Only its «?» catches the mouse: a click opens the session.
+    return frame.mark && frame.scene !== 'alert' && (!frame.solid || frame.mark.ask) ? [...rects, ...markRects(frame.mark)] : rects;
   }
 
   function scenery(frame) {
@@ -1596,7 +2070,8 @@
     if (scene === 'work' || scene === 'ask' || scene === 'energy') return atDesk(frame);
     if (scene === 'manager') return manager(frame);
     if (OFFICE[scene]) return OFFICE[scene]({ tick: 0, ...frame });
-    const special = IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene] ?? ACTIVITY[scene] ?? HOLIDAY[scene] ?? MOUSE[scene] ?? REACT[scene] ?? FAMILY[scene] ?? MEMORY[scene];
+    if (GAMES[scene]) return [...GAMES[scene](frame), ...(frame.cheer && !frame.solid ? gameFlag(frame.t) : [])];
+    const special = DELIVERY[scene] ?? QUIET[scene] ?? IDLE[scene] ?? MOVES[scene] ?? WATCH[scene] ?? EXTRA[scene] ?? ACTIVITY[scene] ?? HOLIDAY[scene] ?? MOUSE[scene] ?? REACT[scene] ?? FAMILY[scene] ?? MEMORY[scene];
     if (special) return special(frame);
     const feet = legs(dy);
     if (step !== undefined) feet.forEach((leg, i) => { if (i % 2 === step) leg[3] -= 1; }); // walking
@@ -1606,11 +2081,11 @@
   // Is the point (in cells) on a painted part of the pet?
   // Decorations never catch the mouse, and neither do the paws reaching for it.
   function hitTest(px, py, frame = {}) {
-    const solid = frame.scene === 'catch' ? { scene: 'stand' } : { ...frame, festive: false, scarf: false, wear: '', solid: true };
+    const solid = frame.scene === 'catch' ? { scene: 'stand', box: frame.box } : { ...frame, festive: false, scarf: false, outfit: null, costume: '', kit: '', solid: true };
     return petRects(solid).some(([x, y, w, h]) => px >= x && px < x + w && py >= y && py < y + h);
   }
 
-  const api = { CELL, GRID, GRIDS, PET_RIGHT, PALETTES, THINGS, recolor, cellScale, petRects, hitTest, question };
+  const api = { CELL, GRID, GRIDS, PET_RIGHT, PALETTES, THINGS, recolor, cellScale, gridOf, petRects, hitTest, boxHit, question };
   if (typeof module !== 'undefined') module.exports = api;
   else window.Pet = api;
 })();

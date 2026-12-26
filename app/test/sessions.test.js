@@ -39,7 +39,7 @@ test('the title comes from the input, else from the title records of the transcr
   assert.strictEqual(describe({ session_title: 'From input', transcript_path: file }).session_title, 'From input');
   // nothing of a hook input's other fields, and failures are silent
   for (const bad of [undefined, 5, path.join(dir, 'none.jsonl'), dir, path.join(dir, 'x.txt')]) assert.strictEqual(titleFromTranscript(bad), undefined);
-  assert.deepStrictEqual(describe({ title: 'a notification title', message: 'SECRET' }), {});
+  assert.deepStrictEqual(describe({ title: 'a notification title', message: 'SECRET' }, {}), {});
 });
 
 test('a huge transcript is read only at its ends', () => {

@@ -81,7 +81,7 @@ test('the archive holds the runtime and the app, with the right modes', (t) => {
   assert.strictEqual(files.get('personazhyk/locales/').type, '5');
   assert.deepStrictEqual([files.get('personazhyk/libalias').type, files.get('personazhyk/libalias').link], ['2', 'libfake.so']);
   assert.ok(!files.get('personazhyk/personazhyk.sh').data.includes('\r'));
-  assert.deepStrictEqual(JSON.parse(files.get('personazhyk/resources/app/build-info.json').data), { version: '0.1.0', commit: 'abc1234' });
+  assert.deepStrictEqual(JSON.parse(files.get('personazhyk/resources/app/build-info.json').data), { version: '0.2.0', commit: 'abc1234' });
   assert.ok(![...files.keys()].some((n) => /node_modules|\/test\/|\.git|package-lock/.test(n)));
 });
 
@@ -119,7 +119,9 @@ function unpacked(t, program) {
     cwd: dir, encoding: 'utf8',
     env: {
       ...process.env, XDG_CONFIG_HOME: 'config', PERSONAZHYK_PROC: 'proc', PERSONAZHYK_NO_DIALOG: '1',
-      PERSONAZHYK_MACHINE: 'x86_64', PERSONAZHYK_GRACE: '2', DISPLAY: ':0', ...extra,
+      PERSONAZHYK_MACHINE: 'x86_64', PERSONAZHYK_GRACE: '2', DISPLAY: ':0',
+      PERSONAZHYK_UID: '1000', // the tests may run as root, in a container
+      ...extra,
     },
   });
   return { dir, log, start };
@@ -135,10 +137,14 @@ test('the start script stops honestly when the sandbox cannot work', { skip: !sh
   assert.match(blocked.stderr, /config\/personazhyk\/start\.log/);
   assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /args:/);
   fs.writeFileSync(restrict, '0\n');
-  assert.strictEqual(start().status, 0);
+  // The script leaves after the grace: on a slow machine that may be before the pet has written.
+  assert.strictEqual(start({ PERSONAZHYK_GRACE: '60' }).status, 0);
   assert.match(fs.readFileSync(log, 'utf8'), /args: --ozone-platform=x11 --launcher/);
   assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /no-sandbox/);
   assert.match(start({ PERSONAZHYK_MACHINE: 'aarch64' }).stderr, /x86_64/);
+  const root = start({ PERSONAZHYK_UID: '0' });
+  assert.strictEqual(root.status, 1);
+  assert.match(root.stderr, /root/);
 });
 
 test('the start script lets the pet run on by itself and reports a failed start', { skip: !shell }, async (t) => {

@@ -33,9 +33,15 @@ const findGit = (options) => (windows(options)
   ? find('git.exe', [['ProgramFiles', 'Git\\cmd'], ['LOCALAPPDATA', 'Programs\\Git\\cmd']], options)
   : findTool('git', options));
 
+// Windows only: the native installer's claude.exe, or the claude.cmd that npm makes.
+function findClaude({ env = process.env, exists = fs.existsSync, home = os.homedir() } = {}) {
+  const own = [path.win32.join(home, '.local', 'bin', 'claude.exe'), env.APPDATA && path.win32.join(env.APPDATA, 'npm', 'claude.cmd')];
+  return find('claude.exe', [], { env, exists }) ?? find('claude.cmd', [], { env, exists }) ?? own.find((file) => file && exists(file)) ?? null;
+}
+
 // npm is run as a script of node.exe: npm.cmd would need a shell.
 const npmCli = (node, platform = process.platform) => (platform === 'win32'
   ? path.win32.join(path.win32.dirname(node), 'node_modules', 'npm', 'bin', 'npm-cli.js')
   : path.posix.join(path.posix.dirname(node), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
 
-module.exports = { findTool, findNode, findGit, npmCli };
+module.exports = { findTool, findNode, findGit, findClaude, npmCli };

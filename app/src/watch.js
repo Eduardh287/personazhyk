@@ -18,6 +18,11 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
   let tries = 0;
   let timer = null;
   let child = null;
+  // For «Про систему»: counts only.
+  let running = false;
+  let reports = 0;
+  let latest = null;
+  let lastError = null;
 
   function run() {
     const startedAt = Date.now();
@@ -27,6 +32,8 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
     const fail = (message) => {
       if (stopped || dead) return;
       dead = true;
+      running = false;
+      lastError = String(message).slice(0, 500);
       child?.kill();
       if (Date.now() - startedAt >= STABLE) tries = 0;
       if (tries < delays.length) timer = setTimeout(run, delays[tries++]);
@@ -43,13 +50,17 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
       fail(err.message);
       return;
     }
+    running = true;
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       const lines = (pending + chunk).split(/\r?\n/);
       pending = lines.pop();
       for (const line of lines) {
         const report = stopped || dead ? null : parseReport(line);
-        if (report) onReport(report);
+        if (!report) continue;
+        reports += 1;
+        latest = report;
+        onReport(report);
       }
     });
     child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-2000); });
@@ -60,6 +71,7 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
   run();
 
   return {
+    status: () => ({ running: running && !stopped, reports, windows: latest?.windows.length ?? 0, players: latest?.media.length ?? 0, lastError }),
     stop() {
       stopped = true;
       clearTimeout(timer);

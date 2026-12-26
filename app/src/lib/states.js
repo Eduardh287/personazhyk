@@ -32,6 +32,8 @@ function createTracker() {
     const session = sessions.get(id) ?? { notice: null, actors: new Map(), since: now };
     sessions.set(id, session);
     if (event.cloud === true) session.cloud = true;
+    if (['app', 'terminal', 'vscode'].includes(event.from)) session.from = event.from;
+    if (/^[1-9]\d{0,9}$/.test(event.pid)) session.pid = Number(event.pid);
     // An event without a title (an older hook) keeps the one already known.
     // A title Claude Code made up never replaces the user's own.
     const made = event.session_title_source === 'ai';
@@ -130,7 +132,13 @@ function createTracker() {
     }
   }
 
-  return { apply, state, active, helpers, alive, dropCloud };
+  // Where a session runs, for a click on its «?».
+  function origin(id) {
+    const s = sessions.get(id);
+    return { id, from: s?.from, pid: s?.pid, cloud: Boolean(s?.cloud) };
+  }
+
+  return { apply, state, active, helpers, alive, dropCloud, origin };
 }
 
 module.exports = { createTracker, CLOUD_MOST, WORK_TTL, ASK_TTL, OPEN_TTL };

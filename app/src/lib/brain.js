@@ -32,6 +32,18 @@ const MEAL_TIME = 10 * 60 * 1000;
 const GAME_TIME = 30 * 1000;
 const CAUGHT_FOR = 700; // ms it stands still after being caught
 const SCORE_FOR = 3000;
+const HUSH_NOTE = 'Тихо, працюють';
+const QUIET_REACTIONS = new Set(['lowbattery', 'breather', 'sign']); // worth it in compact mode
+const CARRY = 150; // px there and back with the sign of a new version
+
+// A reaction with `walk` (a scene) goes on after its own scene: there and back towards the middle
+// of the screen with that scene, and a moment at its place with the sign.
+function outing(reaction, pos, area, size) {
+  const way = pos.x + size.width / 2 < area.x + area.width / 2 ? CARRY : -CARRY;
+  const to = { x: Math.max(area.x, Math.min(pos.x + way, area.x + area.width - size.width)), y: pos.y };
+  return [motion.stay(reaction.name, pos, reaction.ms), motion.move(pos, to, motion.SPEED.stroll, reaction.walk),
+    motion.move(to, pos, motion.SPEED.stroll, reaction.walk), motion.stay('sign', pos, 2000)];
+}
 const LATE_CLICK = 1000; // ms after the game in which a click meant for it does nothing
 // There it is drawn far from the middle of its window: a reaction would jump to the middle.
 const OFF_CENTRE = new Set(Object.values(AT_WORK));
@@ -73,11 +85,13 @@ function createBrain({ rng = Math.random } = {}) {
   let last = { calm: false, watching: false, full: [] }; // what the last tick saw
   let lastClick = -Infinity;
   let meals = []; // when it was last fed
+  let tight = false; // the last tick was in compact mode
+  let trait = activities.CHARACTERS.normal; // of the character in the settings, as last told
 
-  const later = (now) => now + PAUSE[0] + rng() * (PAUSE[1] - PAUSE[0]);
+  const later = (now) => now + (PAUSE[0] + rng() * (PAUSE[1] - PAUSE[0])) * trait.pause;
 
   function start(now, legs, extra) {
-    if (legs.length > 0) plan = { legs, start: now, ...extra };
+    if (legs.length > 0) plan = { legs, start: now, compact: tight, ...extra };
   }
 
   // The user put the pet somewhere: that wins over anything it was doing.
@@ -122,7 +136,8 @@ function createBrain({ rng = Math.random } = {}) {
   function react(name, now) {
     if (cannot('feed', now)) return false;
     const [scene, ms, note] = REACTIONS[name];
-    act = { legs: [motion.stay(scene, pos, ms)], start: now, note };
+    // Feeding is shown at full size also in compact mode.
+    act = { legs: [motion.stay(scene, pos, ms)], start: now, note, big: name === 'eat' || name === 'full' };
     plan = null;
     wasNear = true; // no swiping at the cursor right after
     return true;
@@ -149,6 +164,24 @@ function createBrain({ rng = Math.random } = {}) {
     drop(end, now);
     pos = { ...legs[0].from };
     act = { legs, start: now, flight: true };
+  }
+
+  // The way into compact mode and out of it: the table is folded or unfolded (fold: there is
+  // something), and the pet tiptoes to its spot `to`; going quiet it holds up a sign. false: not now.
+  // auto: nobody asked for it, so it does not cut off what the mouse set off.
+  function hush(now, { compact, to, fold, auto = false }) {
+    if (!pos || asking || game || quiet(now)) return false;
+    if (auto && act && !act.hush && now - act.start < motion.duration(act.legs)) return false;
+    const way = motion.move(pos, to, motion.SPEED.run, 'tiptoe');
+    const tiptoe = { ...way, ms: Math.min(900, Math.max(600, way.ms)), small: true };
+    const legs = compact
+      ? [fold && { ...motion.stay('pack', pos, 1100), small: false }, tiptoe,
+        { ...motion.stay('sign', to, 2000), small: true, note: HUSH_NOTE }]
+      : [tiptoe, fold && { ...motion.stay('unpack', to, 1100), small: false }];
+    act = { legs: legs.filter(Boolean), start: now, hush: true, compact };
+    plan = null;
+    wasNear = true;
+    return true;
   }
 
   // The game of catch. false: it cannot start now.
@@ -188,33 +221,56 @@ function createBrain({ rng = Math.random } = {}) {
     const moving = !same(step.leg.from, step.leg.to);
     return {
       hidden: false, ...pos, scene: step.leg.scene, flip: step.leg.flip, peek: 0, seated: false, moving,
-      wait: moving ? FRAME : Math.max(FRAME, Math.min(IDLE_WAIT, step.left)),
+      wait: moving ? FRAME : Math.max(FRAME, Math.min(IDLE_WAIT, step.left)), note: step.leg.note, small: step.leg.small,
     };
+  }
+
+  // Keeps count of Claude's work. Returns whether a celebration of it is still to be shown. Also
+  // called while something else holds the pet (the tour), so that the work is not missed.
+  function watch(now, claude) {
+    if (claude === 'work') workSince ??= now;
+    else if (claude === 'idle') {
+      if (workSince !== null && now - workSince >= WORTH_CELEBRATING) celebrate = true;
+      workSince = null;
+    }
+    return celebrate;
   }
 
   // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen,
   // preview, reaction }, where preview is the scene the user asked to see, or null, and reaction is
   // { name, ms, note, wakes, atWork } of reactions.js, family.js or memory.js, or null. The frame's
   // started names the one that began, done the one that has just been shown to the end.
+  // compact: the pet is to be small and quiet (not while a video or game is watched); waiting: some
+  // session waits for the user. The frame's small says how big to draw it.
+  // character: 'normal', 'joker' or 'sleepy' (activities.CHARACTERS).
+  // theme: the scene of the genre of the game being played (themes.js), or null. It takes the place
+  // of the sofa; its cheering is the frame's cheer.
   function step(input) {
-    const { now, claude, idle, watching, full, ledges = [], areas, home, size, calm, cursor } = input;
+    const { now, claude, watching, full, ledges = [], areas, home, size, calm, cursor } = input;
+    const compact = Boolean(input.compact) && !watching;
+    tight = compact;
+    const next = activities.characterOf(input.character);
+    // Chosen anew: the wait that is running was made for the other one.
+    if (next !== trait && nextActivity !== null) nextActivity = Math.min(nextActivity, now + PAUSE[1] * next.pause);
+    trait = next;
+    // Small, it only sleeps or stands while Claude is free, and music does not move it.
+    const idle = compact && input.idle !== 'sleep' ? 'stand' : input.idle;
+    const music = input.music && !compact;
     // Claude's question comes first; everything else waits for the animation the user picked.
     const preview = claude === 'ask' ? null : input.preview ?? null;
     const before = last;
     last = { calm, watching: Boolean(watching), full, areas, size };
     nextActivity ??= later(now);
 
-    if (claude === 'work') workSince ??= now;
-    else if (claude === 'idle') {
-      if (workSince !== null && now - workSince >= WORTH_CELEBRATING) celebrate = true;
-      workSince = null;
-    }
-    // A turn the rate limit stopped is nothing to celebrate.
-    if (input.reaction?.name === 'nobattery') celebrate = false;
+    watch(now, claude);
+    // A turn the rate limit stopped is nothing to celebrate. Small, it shows a mark instead.
+    if (input.reaction?.name === 'nobattery' || compact) celebrate = false;
     if (claude === 'ask') askSince ??= now;
     else askSince = null;
     asking = claude === 'ask';
     if (asking) forget();
+    // A question cuts the transition short, and so does the end of the mode it leads to.
+    if (act?.hush && (input.waiting || act.compact !== compact)) act = null;
     if (claude === 'ask') asked = true;
     else if (claude === 'idle') asked = false;
 
@@ -227,7 +283,7 @@ function createBrain({ rng = Math.random } = {}) {
     // Fishing is done from the nearer side edge of the screen. It moves the window, so not in calm mode.
     if (idle !== 'fish') noFishing = false;
     const pastime = idle === 'fish' && (calm || noFishing || place.mode !== 'home') ? 'read' : idle;
-    fishingNow = pastime === 'fish' && claude === 'idle' && !watching && !input.music && !preview;
+    fishingNow = pastime === 'fish' && claude === 'idle' && !watching && !music && !preview;
     const area = areas[homeScreen];
     const leftEdge = home.x + size.width / 2 < area.x + area.width / 2;
     if (fishingNow) spot = { x: leftEdge ? area.x : area.x + area.width - size.width, y: motion.floorOf(area, size) };
@@ -262,12 +318,15 @@ function createBrain({ rng = Math.random } = {}) {
       const note = `Спіймано: ${game.score} · ${Math.ceil((game.until - now) / 1000)} с`;
       const frame = playFrame(game.legs, game.start, now);
       // game: the pet is off playing; base: its place, where the desks stay meanwhile.
-      return { ...frame, note, game: true, base: spot, wait: Math.min(frame.wait, 200, game.until - now) };
+      return { ...frame, note, game: true, small: false, base: spot, wait: Math.min(frame.wait, 200, game.until - now) };
     }
     if (act) {
       if (now - act.start < motion.duration(act.legs)) {
-        const frame = { ...playFrame(act.legs, act.start, now), note: act.note };
-        return act.game ? { ...frame, game: true, base: spot } : frame;
+        const played = playFrame(act.legs, act.start, now);
+        const frame = { ...played, note: played.note ?? act.note };
+        if (act.hush) return { ...frame, hush: true };
+        if (act.game) return { ...frame, game: true, small: false, base: spot };
+        return act.big ? { ...frame, small: false } : frame;
       }
       act = null;
     }
@@ -279,15 +338,22 @@ function createBrain({ rng = Math.random } = {}) {
     }
 
     let scene = 'stand';
+    let cheer = false;
     if (preview) scene = preview;
     else if (claude === 'ask' && now - askSince >= LETTER_AFTER) scene = 'letter';
     else if (claude === 'ask') scene = watching && place.mode !== 'home' ? 'sofaAsk' : 'ask';
     // During a feast it works with the family still beside it, unless it has a video or game to watch.
     else if (claude === 'work' && !watching && AT_WORK[pastime]) scene = AT_WORK[pastime];
-    else if (claude === 'work') scene = now - workSince >= ENERGY_AFTER ? 'energy' : 'work';
-    else if (watching) scene = watchScene(watching.kind, now - watching.since);
+    else if (claude === 'work') scene = now - workSince >= ENERGY_AFTER && !compact ? 'energy' : 'work';
+    else if (watching) {
+      scene = watchScene(watching.kind, now - watching.since, trait.doze);
+      if (watching.kind === 'game' && input.theme && (scene === 'game' || scene === 'cheer')) {
+        cheer = scene === 'cheer';
+        scene = input.theme;
+      }
+    }
     // Music wakes it up too.
-    else scene = input.music && pastime !== 'walk' && !HOLIDAY_SCENES.has(pastime) ? 'guitar' : pastime;
+    else scene = music && pastime !== 'walk' && !HOLIDAY_SCENES.has(pastime) ? 'guitar' : pastime;
 
     let category = 'calm';
     if (preview) category = 'preview'; // shown in place: no walking, waving or dancing meanwhile
@@ -296,7 +362,7 @@ function createBrain({ rng = Math.random } = {}) {
     else if (place.mode !== 'home') category = 'aside';
     else if (pastime === 'walk') category = 'walk';
     else if (fishingNow) category = 'fish';
-    else if (SETTLED.has(pastime) && !(input.music && PASTIMES.has(pastime))) category = 'rest';
+    else if (SETTLED.has(pastime) && !(music && PASTIMES.has(pastime))) category = 'rest';
     const atWork = Object.values(AT_WORK).includes(scene);
     const flip = (scene === 'fish' && leftEdge) // the water is on the outer side
       || (atWork && feastMirrored({ ...spot, width: size.width }, areas[motion.areaIndex(spot, size, areas)]));
@@ -318,7 +384,7 @@ function createBrain({ rng = Math.random } = {}) {
       && !full[place.screen];
     const rests = free && (pastime !== 'sleep' || input.reaction?.wakes);
     const fits = input.reaction?.atWork ? atLaptop || (input.reaction.atWork === 'also' && rests) : rests;
-    const reaction = fits ? input.reaction : null;
+    const reaction = fits && !(compact && !QUIET_REACTIONS.has(input.reaction?.name)) ? input.reaction : null;
     let started;
 
     // The window under the pet moved or closed: fall.
@@ -336,17 +402,21 @@ function createBrain({ rng = Math.random } = {}) {
         }
       }
     }
+    // Compact mode came or went: what it was doing belongs to the other one.
+    if (plan && plan.compact !== compact) plan = null;
     // Something more important came up.
     if (plan && (plan.category !== category || !same(plan.spot, spot) || (calm && plan.roaming))) plan = null;
     if (plan?.reaction && full[place.screen]) plan = null; // also where the pet does not hide from it
     // A feast starting is in the same category as the pastime before it, and a question in the same as work.
     if (plan?.reaction && HOLIDAY_SCENES.has(pastime) && category === 'rest') plan = null;
     if (plan?.atWork && (claude !== 'work' || watching)) plan = null;
+    // Another session's question also ends the scenes of an update.
+    if (input.waiting && ['parcel', 'sign', 'unbox'].includes(plan?.reaction)) plan = null;
 
     // The cursor came close while there is nothing to do: swipe at it, now and then.
     const near = Boolean(cursor) && isNear(cursor, pos, size);
-    if (!plan && greeted && near && !wasNear && category === 'calm' && same(pos, spot) && now >= nextCatch) {
-      nextCatch = now + CATCH_EVERY;
+    if (!plan && !compact && greeted && near && !wasNear && category === 'calm' && same(pos, spot) && now >= nextCatch) {
+      nextCatch = now + CATCH_EVERY * trait.catch;
       start(now, [motion.stay('catch', pos, 3500, cursor.x < pos.x + size.width / 2)], { category, spot });
     }
     wasNear = near;
@@ -356,12 +426,13 @@ function createBrain({ rng = Math.random } = {}) {
       if (!walking && !same(pos, spot)) {
         if (calm) pos = { ...spot };
         else {
-          const way = motion.route(pos, spot, { areas, size });
+          // Small, it goes straight: no running along the floor and jumping up.
+          const way = compact ? [motion.move(pos, spot)] : motion.route(pos, spot, { areas, size });
           // To the video or game at once: the user should see it react within a couple of seconds.
           const limit = category === 'watch' ? 1000 : ['claude', 'aside', 'preview'].includes(category) ? 1800 : 6000;
           start(now, motion.hurry(way, limit), { category, spot, roaming: true });
         }
-      } else if (!greeted && category === 'calm') {
+      } else if (!greeted && category === 'calm' && !compact) {
         start(now, [motion.stay('wave', pos, 2500)], { category, spot });
       } else if (celebrate && category !== 'claude' && category !== 'preview') {
         celebrate = false;
@@ -369,16 +440,17 @@ function createBrain({ rng = Math.random } = {}) {
       } else if (reaction) {
         started = reaction.name;
         nextActivity = later(now + reaction.ms);
-        start(now, [motion.stay(reaction.name, pos, reaction.ms)],
-          { category, spot, note: reaction.note, reaction: reaction.name, atWork: Boolean(reaction.atWork) && atLaptop });
+        const walks = Boolean(reaction.walk) && !calm;
+        start(now, walks ? outing(reaction, pos, areas[place.screen], size) : [motion.stay(reaction.name, pos, reaction.ms)],
+          { category, spot, note: reaction.note, reaction: reaction.name, atWork: Boolean(reaction.atWork) && atLaptop, roaming: walks });
       } else if (walking) {
         start(now, activities.stroll({ from: pos, areas, size, rng }).legs, { category, spot, roaming: true });
-      } else if (category === 'calm' && input.music && now >= nextDance) {
-        nextDance = now + DANCE_EVERY;
+      } else if (category === 'calm' && music && now >= nextDance) {
+        nextDance = now + DANCE_EVERY * trait.dance;
         start(now, activities.plan('dance', { home: pos, areas, size, rng }).legs, { category, spot });
-      } else if (category === 'calm' && now >= nextActivity) {
+      } else if (category === 'calm' && !compact && now >= nextActivity) {
         const here = ledges.filter((l) => l.screen === homeScreen);
-        const name = activities.pick(rng, { calm, hasLedge: here.length > 0 });
+        const name = activities.pick(rng, { calm, hasLedge: here.length > 0, character: input.character });
         const made = activities.plan(name, { home: pos, areas, size, rng, ledges: here });
         nextActivity = later(now + motion.duration(made.legs));
         start(now, made.legs, { category, spot, ledge: made.ledge, roaming: activities.ACTIVITIES[name].moving });
@@ -394,24 +466,25 @@ function createBrain({ rng = Math.random } = {}) {
         const moving = !same(leg.from, leg.to);
         return {
           hidden: false, ...pos, scene: leg.scene, flip: leg.flip, peek: leg.scene === scene ? peek : 0, seated, moving,
-          note: plan.note, started,
+          note: plan.note, started, cheer: cheer && leg.scene === scene,
           wait: moving ? FRAME : Math.max(FRAME, Math.min(IDLE_WAIT, step.left)),
         };
       }
       const done = plan.reaction;
       plan = null;
-      return { hidden: false, ...pos, scene, flip, peek, seated, done, wait: FRAME };
+      return { hidden: false, ...pos, scene, flip, peek, seated, cheer, done, wait: FRAME };
     }
-    return { hidden: false, ...pos, scene, flip, peek, seated, wait: IDLE_WAIT };
+    return { hidden: false, ...pos, scene, flip, peek, seated, cheer, wait: IDLE_WAIT };
   }
 
   function tick(input) {
     const frame = step(input);
     shown = frame.scene;
-    return frame;
+    // A picture the user asked for is full size.
+    return { ...frame, small: frame.small ?? (tight && !(input.preview && input.claude !== 'ask')) };
   }
 
-  return { tick, drop, forget, stroke, click, feed, thrown, play, playing, quiet, cannot, caught, stopPlay };
+  return { tick, watch, drop, forget, hush, stroke, click, feed, thrown, play, playing, quiet, cannot, caught, stopPlay };
 }
 
 module.exports = { createBrain, isNear };

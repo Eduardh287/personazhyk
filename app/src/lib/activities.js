@@ -14,12 +14,25 @@ const ACTIVITIES = {
   butterfly: { weight: 2, moving: true },
   peek: { weight: 1, moving: true },
   window: { weight: 4, moving: true },
+  nap: { weight: 0, moving: false }, // a doze in bed: only for the sleepyhead
 };
 
-function pick(rng, { calm, hasLedge }) {
-  const names = Object.keys(ACTIVITIES).filter((name) => !(calm && ACTIVITIES[name].moving) && (name !== 'window' || hasLedge));
-  let roll = rng() * names.reduce((sum, name) => sum + ACTIVITIES[name].weight, 0);
-  return names.find((name) => (roll -= ACTIVITIES[name].weight) < 0) ?? names[names.length - 1];
+// The character chosen in the settings: how often the idle things happen, nothing else. pause and
+// dance, catch: times the usual wait; weights: instead of the ones above; doze: ms of a video before it dozes.
+const CHARACTERS = {
+  normal: { pause: 1, dance: 1, catch: 1, weights: {}, doze: 20 * 60 * 1000 },
+  joker: { pause: 0.5, dance: 0.6, catch: 0.4, weights: { peek: 5, butterfly: 5, bustle: 5, legs: 4, window: 6 }, doze: 20 * 60 * 1000 },
+  sleepy: { pause: 1, dance: 2, catch: 2, weights: { yawn: 6, nap: 7, legs: 1, bustle: 0.5, butterfly: 0.5 }, doze: 8 * 60 * 1000 },
+};
+const characterOf = (name) => (Object.hasOwn(CHARACTERS, name) ? CHARACTERS[name] : CHARACTERS.normal);
+
+function pick(rng, { calm, hasLedge, character }) {
+  const { weights } = characterOf(character);
+  const weight = (name) => weights[name] ?? ACTIVITIES[name].weight;
+  const names = Object.keys(ACTIVITIES)
+    .filter((name) => weight(name) > 0 && !(calm && ACTIVITIES[name].moving) && (name !== 'window' || hasLedge));
+  let roll = rng() * names.reduce((sum, name) => sum + weight(name), 0);
+  return names.find((name) => (roll -= weight(name)) < 0) ?? names[names.length - 1];
 }
 
 const between = (rng, min, max) => min + rng() * (max - min);
@@ -57,6 +70,7 @@ function plan(name, { home, areas, size, rng, ledges = [] }) {
   if (name === 'yawn') return { legs: [stay('yawn', home, 3000)] };
   if (name === 'stretch') return { legs: [stay('stretch', home, 3600)] };
   if (name === 'sneeze') return { legs: [stay('sneeze', home, 2400)] };
+  if (name === 'nap') return { legs: [stay('sleep', home, 25000)] };
   if (name === 'rain') return { legs: [stay('umbrella', home, 12000)] };
   if (name === 'dance') return { legs: [stay('dance', home, 8000)] };
   if (name === 'legs') return tour([nearby(rng, home, area, size, 300)], SPEED.stroll * 1.5, 'run', ['look', 2500]);
@@ -103,4 +117,4 @@ function stroll({ from, areas, size, rng }) {
   return { legs: [...legs, stay('walk', target, Math.round(between(rng, 3000, 8000)), target.x < from.x)] };
 }
 
-module.exports = { ACTIVITIES, pick, plan, stroll };
+module.exports = { ACTIVITIES, CHARACTERS, characterOf, pick, plan, stroll };

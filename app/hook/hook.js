@@ -9,9 +9,11 @@ const path = require('node:path');
 // are the label of the session's bug: its title ('ai' as its source: Claude Code made it up, the user
 // did not), and its project: the name of the claude.ai project ('project' as its source), else the
 // name (not the path) of its folder. The last two are worked out here: tests ('passed' or 'failed')
-// and limit ('rate_limit': the turn stopped because of it).
+// and limit ('rate_limit': the turn stopped because of it); from ('app', 'terminal' or 'vscode': where
+// the session runs) and, for the last two, pid: the number of the Claude Code process, to find its window.
 const FIELDS = ['hook_event_name', 'session_id', 'agent_id', 'agent_type', 'tool_name', 'notification_type',
-  'session_title', 'session_title_source', 'session_folder', 'session_folder_source', 'tests', 'limit'];
+  'session_title', 'session_title_source', 'session_folder', 'session_folder_source', 'tests', 'limit', 'from', 'pid'];
+const FROM = { 'claude-desktop': 'app', cli: 'terminal', 'claude-vscode': 'vscode' }; // CLAUDE_CODE_ENTRYPOINT
 const NAME_MAX = 60;
 
 function pick(input) {
@@ -136,12 +138,13 @@ function projectRoot(folder) {
   return folder;
 }
 
-// Is this shell command a test run whose exit code is that of the tests? The command is looked at
-// here and nowhere else: it is not kept and not sent. Behind a pipe, "||" or a later command the
-// exit code says nothing about the tests, so such a command does not count.
+// Is this shell command a test run? The command is looked at here and nowhere else: it is not kept
+// and not sent. Behind "||" or a later command the exit code says nothing about the tests, so such a
+// command does not count. Behind pipes it says nothing either: then the runner's own summary in the
+// output is read instead (also only here).
 const COMMAND_MAX = 2000;
 const TEST_RUNS = [
-  /^(npm|pnpm|yarn|bun)( (--prefix|--filter) \S+| (-r|-s|--silent|--recursive|--workspaces))*( run)? (test|t)(:\S+)?( |$)/,
+  /^(npm|pnpm|yarn|bun)( (--prefix|--filter) \S+| (-r|-s|-ws|--silent|--recursive|--workspaces))*( run)? (test|t)(:\S+)?( |$)/,
   /^node( -\S+)* --test( |=|$)/,
   /^((npx|bunx|pnpm exec|yarn) )?(jest|vitest|mocha|ava|playwright test|cypress run)( |$)/,
   /^((python3?|py)( -3)? -m )?(pytest|unittest)( |$)/,
@@ -151,16 +154,61 @@ const TEST_RUNS = [
 ];
 const NOT_A_RUN = / (--help|-h|--version|--list|--listTests|--collect-only|--co|--dry-run|--no-run)( |=|$)/;
 
-function isTestRun(command) {
-  if (typeof command !== 'string' || command.length > COMMAND_MAX) return false;
+// { run: the test command, filters: what its output is piped through } or null.
+function testCommand(command) {
+  if (typeof command !== 'string' || command.length > COMMAND_MAX) return null;
   const bare = command.trim().replace(/"(\\.|[^"\\])*"|'[^']*'/g, '_') // quoted words cannot chain
-    .replace(/\d?>&\d|&>>?\s*\S+|\d?>>?\s*\S+/g, ''); // nor do redirections
-  if (/[\r\n]/.test(bare)) return false;
+    .replace(/\d?>&\d|&>>?\s*\S+|\d?>>?\s*\S+/g, '') // nor do redirections
+    .replace(/\|&/g, '|');
+  if (/[\r\n]/.test(bare)) return null;
   const steps = bare.split(/&&|;/).map((step) => step.trim().replace(/\s+/g, ' ')).filter(Boolean);
   const last = steps.pop() ?? '';
-  if (/[|&]/.test(last) || !steps.every((step) => /^((cd|pushd|Set-Location|export)( |$)|\$env:\w+ ?=)/i.test(step))) return false;
-  const run = last.replace(/^(\w+=\S* )+/, '').replace(/^(uv|poetry) run /, '');
-  return TEST_RUNS.some((pattern) => pattern.test(run)) && !NOT_A_RUN.test(run);
+  if (/&|\|\|/.test(last) || !steps.every((step) => /^((cd|pushd|Set-Location|export)( |$)|\$env:\w+ ?=)/i.test(step))) return null;
+  const [first, ...filters] = last.split('|').map((part) => part.trim());
+  const run = first.replace(/^(\w+=\S* )+/, '').replace(/^(uv|poetry) run /, '');
+  if (filters.some((f) => !f) || !TEST_RUNS.some((pattern) => pattern.test(run)) || NOT_A_RUN.test(run)) return null;
+  return { run, filters };
+}
+
+// Is it a test run whose exit code is that of the tests?
+const isTestRun = (command) => testCommand(command)?.filters.length === 0;
+
+// These pass on everything up to the end of the output, so no later line can be missing.
+const KEEPS_THE_END = /^(tail( (-n ?|--lines[= ])?-?\d+)?|tee( -a)?( \S+)?|cat|Out-Host|Out-String|(Select-Object|select) -Last \d+)$/i;
+const OUTPUT_MAX = 200 * 1000;
+// node --test prints «ℹ fail 0» (or «# fail 0»); a console may garble the first sign.
+const node = (name, count) => new RegExp(`^\\S{1,4} ${name} ${count}\[ \t]*$`, 'm');
+const FAILURES = [
+  node('fail', '[1-9]\\d*'), node('cancelled', '[1-9]\\d*'),
+  /^[ \t]*(Tests|Test Suites):[ \t]+[1-9]\d* failed\b/m, // jest
+  /^[ \t]*(Tests|Test Files)[ \t]+[1-9]\d* failed\b/m, // vitest
+  /^[ \t]*Errors[ \t]+[1-9]\d* errors?\b/m,
+  /^[ \t]+[1-9]\d* failing[ \t]*$/m, // mocha
+  /^(=+ )?(?=.*\b[1-9]\d* (failed|errors?)\b)\d+ [a-z]+(, \d+ [a-z]+)* in [\d.]+s\b/m, // pytest
+  /^test result: FAILED\./m, /^error: (test failed|\d+ targets? failed)/m, // cargo
+];
+// Each entry: lines that must all be there.
+const SUCCESSES = [
+  [node('fail', '0'), node('cancelled', '0')],
+  [/^Test Suites:[ \t]+(\d+ skipped, )?\d+ passed, /m, /^Tests:[ \t]+(\d+ (skipped|todo), )*\d+ passed, \d+ total[ \t]*$/m],
+  [/^[ \t]*Test Files[ \t]+\d+ passed( \| \d+ skipped)? \(\d+\)/m, /^[ \t]*Tests[ \t]+\d+ passed( \| \d+ (skipped|todo))* \(\d+\)/m],
+  [/^[ \t]+[1-9]\d* passing \(/m],
+  [/^(=+ )?[1-9]\d* passed(, \d+ (skipped|deselected|xfailed|xpassed|warnings?))* in [\d.]+s\b/m],
+  [/^test result: ok\. \d+ passed; 0 failed/m],
+];
+
+// Signs that the run as a whole did not succeed, whatever one summary says.
+const NO_SUCCESS = [/\bnpm (error|ERR!)/, /\bELIFECYCLE\b/, /coverage threshold[^\n]*not met/i, /does not meet[^\n]*threshold/i];
+
+// 'passed', 'failed' or undefined (cannot be told) from what the runner printed through the pipes.
+function summaryResult(text, { run, filters }) {
+  const output = text.slice(-OUTPUT_MAX).replace(/\x1b\[[0-9;]*m/g, '').replace(/\r/g, '');
+  if (FAILURES.some((line) => line.test(output)) || (/^go /.test(run) && /^FAIL(\s|$)/m.test(output))) return 'failed';
+  // Success only when nothing after the summary can have been cut away. Of several packages one
+  // summary says nothing about the others.
+  if (!filters.every((f) => KEEPS_THE_END.test(f)) || / (-r|-ws|--recursive|--workspaces)( |=|$)/.test(run)) return undefined;
+  if (NO_SUCCESS.some((line) => line.test(output))) return undefined;
+  return SUCCESSES.some((lines) => lines.every((line) => line.test(output))) ? 'passed' : undefined;
 }
 
 // 'passed', 'failed' or undefined. A run in the background or cut off has no result.
@@ -172,8 +220,11 @@ function testResult(input) {
   if (given?.run_in_background || input.is_interrupt || answer?.interrupted || answer?.backgroundTaskId) return undefined;
   // Some failed calls arrive as PostToolUse with the error text for an answer.
   if (event === 'PostToolUse' && typeof answer === 'string') return undefined;
-  if (!isTestRun(given?.command)) return undefined;
-  return event === 'PostToolUse' ? 'passed' : 'failed';
+  const command = testCommand(given?.command);
+  if (!command) return undefined;
+  if (command.filters.length === 0) return event === 'PostToolUse' ? 'passed' : 'failed';
+  const printed = [answer?.stdout, answer?.stderr, input.error].filter((part) => typeof part === 'string');
+  return summaryResult(printed.join('\n'), command);
 }
 
 // What is sent to the pet for one hook input.
@@ -185,8 +236,12 @@ function describe(input, env = process.env) {
   const folder = env.CLAUDE_PROJECT_DIR || input?.cwd;
   const project = ending ? undefined : claudeProject(input?.transcript_path);
   const named = !ending && typeof folder === 'string' && folder ? cleanName(path.basename(projectRoot(folder))) : undefined;
+  const entry = env.CLAUDE_CODE_ENTRYPOINT;
+  const from = typeof entry === 'string' && Object.hasOwn(FROM, entry) ? FROM[entry] : undefined;
   return pick({
     ...input,
+    from,
+    pid: from && from !== 'app' ? String(process.ppid) : undefined,
     session_title: title,
     session_title_source: source,
     session_folder: project ?? named,

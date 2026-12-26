@@ -7,7 +7,8 @@ const AT_WORK = { feast: 'feastwork', birthday: 'birthdaywork' };
 // Scenes much wider than a desk: the bugs of other sessions have to make room for them.
 const WIDE_SCENES = new Set([...HOLIDAY_SCENES, ...Object.values(AT_WORK), 'tree', 'photo',
   'officeTea', 'officePhone', 'officeChat', 'officeScold', 'officeFolders',
-  'snowman', 'spring', 'beach', 'leaves', 'homecoming', 'pester', 'guest', 'room', 'friends', 'relatives']);
+  'snowman', 'spring', 'beach', 'leaves', 'homecoming', 'pester', 'guest', 'room', 'friends', 'relatives',
+  'gStrategy', 'gColony', 'gRpg', 'gRacing', 'gSurvival', 'gSports']); // and the games' wide scenes
 
 // At work during a feast the pet sits on the side of the screen's middle, the family on the side of
 // the near edge: the manager then has room to stand by the pet, not by the table. pet: its home box.

@@ -185,20 +185,38 @@ test('granny and the puppy come to a pet that goes on working at its desk', () =
 
 test('every thing stays on the pet inside every grid, and never catches the mouse', () => {
   const { ITEMS } = require('../src/lib/memory');
-  for (const { id } of ITEMS) {
-    assert.ok(petRects({ wear: id }).length > petRects().length, id);
+  for (const { id, slot } of ITEMS) {
+    const outfit = { [slot]: id };
+    assert.ok(petRects({ outfit }).length > petRects().length, id);
     for (const [scene, grid] of Object.entries(GRIDS)) {
       for (let tick = 0; tick < 24; tick += 1) {
-        for (const [x, y, w, h] of petRects({ scene, tick, wear: id, flip: tick % 2 === 0 })) {
+        for (const [x, y, w, h] of petRects({ scene, tick, outfit, flip: tick % 2 === 0 })) {
           assert.ok(x >= grid.x && y >= grid.y && x + w <= grid.x + grid.w && y + h <= grid.y + grid.h, `${id} ${scene} ${tick}`);
         }
       }
     }
   }
-  assert.deepStrictEqual(petRects({ wear: 'nonsense' }), petRects());
-  assert.ok(!hitTest(8.8, -1.7, { wear: 'crown' }));
+  assert.deepStrictEqual(petRects({ outfit: { head: 'nonsense', neck: 'constructor' } }), petRects());
+  assert.ok(!hitTest(8.8, -1.7, { outfit: { head: 'crown' } }));
   // the santa hat takes the head, and the family wears nothing of the pet's
-  assert.deepStrictEqual(petRects({ wear: 'cap', festive: true }), petRects({ festive: true }));
-  const added = (scene) => petRects({ scene, wear: 'cap' }).length - petRects({ scene }).length;
+  const cap = { head: 'cap' };
+  assert.deepStrictEqual(petRects({ outfit: cap, festive: true }), petRects({ festive: true }));
+  const added = (scene) => petRects({ scene, outfit: cap }).length - petRects({ scene }).length;
   assert.strictEqual(added('feast'), added('stand'));
+});
+
+test('the box of an update is a target of its own beside the pet, in any scene', () => {
+  const { boxHit, gridOf } = require('../src/pet');
+  for (const scene of Object.keys(GRIDS)) {
+    const frame = { scene, box: true };
+    const grid = gridOf(frame);
+    assert.strictEqual(grid.x + grid.w / 2, 9, scene);
+    const x = grid.x + 3;
+    assert.ok(boxHit(x, 11, frame) && hitTest(x, 11, frame), scene);
+    assert.ok(!boxHit(x, 11, { scene }), scene);
+    assert.ok(!boxHit(9, 6, frame), scene); // the pet itself stays the pet
+    for (const [rx, ry, w, h] of petRects(frame)) {
+      assert.ok(rx >= grid.x && ry >= grid.y && rx + w <= grid.x + grid.w && ry + h <= grid.y + grid.h, scene);
+    }
+  }
 });

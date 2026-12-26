@@ -13,7 +13,7 @@
     <button data-tab="anim">Анімації</button>
     <button data-tab="behave">Поведінка</button>
     <button data-tab="claude">Claude</button>
-    <button data-tab="about" id="about-tab" hidden>Про систему</button>
+    <button data-tab="about">Про систему</button>
   </nav>
   <main>
     <section id="home">
@@ -24,15 +24,19 @@
       <div class="buttons"><button id="recover" hidden>Жучка не видно? Перенести на інший монітор</button></div>
       <div class="buttons">
         <button id="toggle" class="primary">Зупинити жучка</button>
+        <button id="tour">Показати знайомство</button>
         <button id="shortcut">Створити ярлик на робочому столі</button>
         <button id="quit">Вийти</button>
       </div>
       <h2>Оновлення</h2>
+      <p id="newer" hidden></p>
       <div class="buttons">
         <button id="check">Перевірити оновлення</button>
         <button id="apply" class="primary" hidden>Встановити оновлення</button>
         <button id="restart" class="primary" hidden>Перезапустити</button>
       </div>
+      <label><input type="checkbox" data-key="versionCheck">Раз на день перевіряти, чи є нова версія</label>
+      <p class="hint">Жучок питає в GitHub список комітів проєкту: без токена й без жодних даних про вас (GitHub бачить вашу IP-адресу). Сам нічого не завантажує й не встановлює.</p>
       <p id="pending"></p>
       <p id="update-text"></p>
       <div id="update-list" hidden>
@@ -53,10 +57,17 @@
         <button data-color="blue"><i class="dot blue"></i>Синій</button>
         <button data-color="pink"><i class="dot pink"></i>Рожевий</button>
       </div>
+      <h2>Характер</h2>
+      <div class="buttons" id="character">
+        <button data-character="normal">Звичайний</button>
+        <button data-character="joker">Бешкетник</button>
+        <button data-character="sleepy">Соня</button>
+      </div>
+      <p class="hint">Змінює лише те, як часто жучок щось робить у вільний час: бешкетник частіше пустує, соня частіше дрімає. Запитання й роботу Claude видно одразу за будь-якого характеру.</p>
       <h2>Речі</h2>
       <p id="level"></p>
-      <div class="buttons" id="items"></div>
-      <p class="hint">Кожна задача, яку Claude довів до кінця (хід від 10 секунд), дає досвід. Нові рівні відкривають речі. <span id="mood"></span></p>
+      <div id="items"></div>
+      <p class="hint">Кожна задача, яку Claude довів до кінця (хід від 10 секунд), дає досвід. Нові рівні відкривають речі; по одній на голову, очі й шию можна носити разом. Під святковим ковпаком речей на голові не видно. <span id="mood"></span></p>
       <h2>Ім'я</h2>
       <input id="name" type="text" maxlength="12" placeholder="без імені">
       <p class="hint">До 12 символів. Показується маленьким підписом над жучком.</p>
@@ -90,12 +101,26 @@
 
     <section id="behave" hidden>
       <h1>Поведінка</h1>
+      <h2>Не турбувати</h2>
+      <div class="buttons" id="dnd">
+        <button data-dnd="hour">На годину</button>
+        <button data-dnd="on">Доки не вимкну</button>
+        <button data-dnd="off">Вимкнено</button>
+      </div>
+      <p class="hint">Жучок і всі його помічники ховаються, звуків немає. Поки Claude чекає на дозвіл чи відповідь, лишається тільки маленький тихий «?».</p>
       <label><input type="checkbox" data-key="autostart">Запускати з Windows</label>
       <label><input type="checkbox" data-key="sound">Звук, коли Claude чекає</label>
       <label><input type="checkbox" data-key="faceit">Ховатися під час FACEIT</label>
       <p class="hint" id="faceit-hint"></p>
       <label><input type="checkbox" data-key="calm">Спокійний режим (без переміщень)</label>
       <label><input type="checkbox" data-key="hideOnFullscreen">Ховати на повному екрані</label>
+      <h2>Режим роботи</h2>
+      <label><input type="checkbox" data-key="compact">Режим роботи</label>
+      <p class="hint">У позначених програмах жучок сам стає маленьким і тихим. Вимкніть «Режим роботи», і сам він не згортатиметься ніде. Чотири швидкі кліки по жучку згортають чи розгортають його будь-де, також коли режим вимкнено; цей вибір запам'ятовується для програми, галочка показує його, а перемикання галочки замінює. Де жучка залишили під час програми, туди він і повертається, хоч би що було позначено.</p>
+      <div id="work-programs"></div>
+      <div class="buttons"><button id="resetSpots">Скинути місця</button></div>
+      <label><input type="checkbox" data-key="themes">Тематичні образи: ігри та кіно</label>
+      <p class="hint">Під час гри жучок грає сценку за її жанром, а коли в кіно йде гучна прем'єра, носить костюм під її настрій (замість вибраних речей). Гра важливіша за свято, свято - за костюм. Без мережі: таблиця жанрів і дати вшиті в жучка.</p>
       <label><input type="checkbox" data-key="reactions">Реакції на програми, заряд і довгу роботу</label>
       <p class="hint">Зрідка, коли Claude вільний: на редактор коду, програму для дзвінків (дзвінки в браузері не розпізнаються), Word чи презентації, Figma, Photoshop, Telegram, малий заряд, під'єднану зарядку, а після довгої роботи за комп'ютером нагадує перепочити. Заголовки й вміст вікон не читаються.</p>
       <h2>День народження</h2>
@@ -126,7 +151,7 @@
         <button id="connect" class="primary">Підключити</button>
         <button id="disconnect">Відключити</button>
       </div>
-      <p class="hint">Жучок отримує лише назву події, номери сесії та субагента, тип субагента, назву інструмента, тип сповіщення, назву сесії та назву проєкту (claude.ai або теки, не шлях), а також «тести пройшли/впали» і «зупинив ліміт». Щоб упізнати запуск тестів, hook дивиться на текст команди; ні команда, ні її вивід нікуди не передаються й не зберігаються. Назву сесії hook бере з події або зі службових записів файлу розмови, назву проєкту claude.ai - з копії системної підказки в цьому файлі. Перед зміною файлу буде запит підтвердження.</p>
+      <p class="hint">Жучок отримує лише назву події, номери сесії та субагента, тип субагента, назву інструмента, тип сповіщення, де йде сесія (застосунок, термінал чи VS Code; для двох останніх номер процесу Claude Code), назву сесії та назву проєкту (claude.ai або теки, не шлях), а також «тести пройшли/впали» і «зупинив ліміт». Щоб упізнати запуск тестів, hook дивиться на текст команди; ні команда, ні її вивід нікуди не передаються й не зберігаються. Назву сесії hook бере з події або зі службових записів файлу розмови, назву проєкту claude.ai - з копії системної підказки в цьому файлі. Перед зміною файлу буде запит підтвердження.</p>
       <h3>Хмарні сесії</h3>
       <label><input type="checkbox" data-key="cloud">Показувати хмарні сесії</label>
       <p class="hint" id="cloud-status"></p>
@@ -137,6 +162,12 @@
 
     <section id="about" hidden>
       <h1>Про систему</h1>
+      <div class="buttons"><button id="report">Повідомити про помилку</button></div>
+      <div id="report-box" hidden>
+        <p class="hint">Прочитайте звіт: у ньому немає імен, шляхів, назв проєктів і сесій. Нічого нікуди не надсилається - натисніть «Скопіювати», вставте в повідомлення, допишіть, що сталося, і надішліть самі.</p>
+        <textarea id="report-text" rows="14" readonly aria-label="Звіт про помилку"></textarea>
+        <div class="buttons"><button id="copy-report" class="primary">Скопіювати</button></div>
+      </div>
       <table id="about-rows"></table>
       <h3>Останні помилки</h3>
       <pre id="about-errors"></pre>
