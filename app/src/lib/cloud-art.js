@@ -7,6 +7,7 @@
   const WAVE = '#4C8FE0';
   const TRAIL = '#9CC4F2';
   const HEIGHT = 104; // from the ground to the top of the cloud: a name goes above this
+  const DEPTH = 12; // of the cloud itself, without the waves under it
   const CLOUD = [
     [-6, -104, 10, 2], [-10, -102, 4, 2], [4, -102, 4, 2], [-12, -100, 2, 2], [8, -100, 4, 2], [-14, -98, 2, 4],
     [12, -98, 2, 4], [-12, -94, 24, 2],
@@ -26,7 +27,7 @@
     return rects;
   }
 
-  const api = { HEIGHT, STEP, ARCS, cloudRects };
+  const api = { HEIGHT, DEPTH, STEP, ARCS, cloudRects };
   if (typeof module !== 'undefined') module.exports = api;
   else window.CloudArt = api;
 })();

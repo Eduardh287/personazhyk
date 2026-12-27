@@ -20,12 +20,16 @@ const { parseClients, parseMonitors, watchedWindows } = require('./hyprland');
 const INTERVAL = 2000;
 const STALE = 10000; // a window's properties are asked again after this long
 const RETRY = [5000, 30000, 120000];
+const STABLE = 10 * 60 * 1000; // after running this long the spy gets all its tries back
+const SLOW = 3 * 60 * 1000; // once those are used up, it is still tried now and then
 const MAX_WINDOWS = 40;
 
-const ROOT_PROPS = ['_NET_ACTIVE_WINDOW', '_NET_CLIENT_LIST_STACKING', '_NET_CURRENT_DESKTOP'];
-const WINDOW_PROPS = ['_NET_WM_STATE', '_NET_WM_WINDOW_TYPE', '_NET_WM_PID', '_NET_WM_DESKTOP', '_NET_FRAME_EXTENTS', '_GTK_FRAME_EXTENTS'];
+const ROOT_PROPS = ['_NET_ACTIVE_WINDOW', '_NET_CLIENT_LIST_STACKING', '_NET_CURRENT_DESKTOP', 'I3_SOCKET_PATH'];
+const WINDOW_PROPS = ['WM_STATE', '_NET_WM_STATE', '_NET_WM_WINDOW_TYPE', '_NET_WM_PID', '_NET_WM_DESKTOP', '_NET_FRAME_EXTENTS', '_GTK_FRAME_EXTENTS'];
 // Window types that are not programs the user works in: the desktop, panels, menus and popups.
 const OVERLAYS = /_NET_WM_WINDOW_TYPE_(DESKTOP|DOCK|TOOLBAR|MENU|SPLASH|DROPDOWN_MENU|POPUP_MENU|TOOLTIP|NOTIFICATION|COMBO|DND)\b/;
+// Window managers that lay windows out in tiles: a window there fills a monitor just by being alone.
+const TILING = /\b(i3|bspwm|awesome|dwm|xmonad|qtile|herbstluftwm|leftwm|spectrwm)\b/i;
 const VIDEO_PLAYERS = ['vlc', 'mpv', 'totem', 'celluloid', 'smplayer', 'haruna', 'dragon'];
 
 // One line of "xprop -root": updates state. Returns true if the line was one of ours.
@@ -34,6 +38,7 @@ function readRootLine(line, state) {
   if (line.startsWith('_NET_ACTIVE_WINDOW')) state.active = ids()[0] ?? 0;
   else if (line.startsWith('_NET_CLIENT_LIST_STACKING')) state.order = ids(); // bottom to top
   else if (line.startsWith('_NET_CURRENT_DESKTOP')) state.desktop = Number(/= (\d+)/.exec(line)?.[1] ?? 0);
+  else if (line.startsWith('I3_SOCKET_PATH')) state.i3 = line.includes('='); // only i3 sets it
   else return false;
   return true;
 }
@@ -53,6 +58,8 @@ function parseWindowProps(text) {
     desktop: numbers('_NET_WM_DESKTOP')[0] ?? null,
     frame: extents('_NET_FRAME_EXTENTS'), // the title bar and border around the window
     shadow: extents('_GTK_FRAME_EXTENTS'), // the invisible margin inside it
+    // ICCCM: "Normal" is a window that is shown, not one that is iconified or withdrawn.
+    ...(/window state: Normal/.test(text) ? { mapped: true } : {}),
   };
 }
 
@@ -83,8 +90,9 @@ function visibleRect(rect, { frame: [fl, fr, ft, fb], shadow: [sl, sr, st, sb] }
 const area = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
   * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
 
-// monitors and geometry in X11 pixels. windows: [{ id, props, rect }], topmost first.
-function buildReport({ monitors, windows, active, desktop = 0, ownPid, exeOf, ledges = true, media = [], display = false }) {
+// monitors and geometry in X11 pixels. windows: [{ id, props, rect }], topmost first. i3: each monitor
+// has a desktop of its own in sight, and only the focused one is the current desktop.
+function buildReport({ monitors, windows, active, desktop = 0, ownPid, exeOf, ledges = true, media = [], display = false, i3 = false, tiling = false }) {
   const screens = monitors.map((m) => ({ ...m, full: false, cover: 0 }));
   const settled = monitors.map(() => false);
   const shown = [];
@@ -99,12 +107,13 @@ function buildReport({ monitors, windows, active, desktop = 0, ownPid, exeOf, le
       if (box) for (const m of monitors) if (area(box, m) > area(box, monitor)) monitor = m;
       if (monitor) fg = { exe: props.pid ? exeOf(props.pid) : '', monitor };
     }
-    const elsewhere = props.desktop !== null && props.desktop !== 0xffffffff && props.desktop !== desktop;
+    const elsewhere = i3 ? !props.mapped : props.desktop !== null && props.desktop !== 0xffffffff && props.desktop !== desktop;
     if (!box || props.hidden || elsewhere || box.width < 120 || box.height < 80) continue;
     monitors.forEach((m, i) => {
       if (settled[i]) return;
       const covers = box.x <= m.x && box.y <= m.y && box.x + box.width >= m.x + m.width && box.y + box.height >= m.y + m.height;
-      if (covers && (props.fullscreen || !props.maximized)) {
+      // Without the fullscreen flag, a tiled window covers a monitor merely by its place in the tiles.
+      if (covers && (props.fullscreen || !(props.maximized || props.tiled || tiling))) {
         Object.assign(screens[i], { full: true, cover: id });
         settled[i] = true;
       } else if (!props.above && area(box, m) * 100 >= 15 * m.width * m.height) settled[i] = true;
@@ -163,7 +172,7 @@ function runTool(file, args) {
 function startLinuxWatch({
   onReport, onError = () => {}, monitors, ledges = true, env = process.env, ownPid = process.pid,
   which = (name) => findTool(name, { env, platform: 'linux' }), run = runTool, spawnChild = spawn,
-  exeOf = exeOfPid, interval = INTERVAL, delays = RETRY, now = Date.now, hyprctl = null,
+  exeOf = exeOfPid, interval = INTERVAL, delays = RETRY, slow = SLOW, now = Date.now, hyprctl = null,
 }) {
   const x11 = Boolean(env.DISPLAY);
   const tools = { xprop: which('xprop'), xwininfo: which('xwininfo'), 'dbus-send': which('dbus-send'), gdbus: which('gdbus') };
@@ -182,6 +191,8 @@ function startLinuxWatch({
   let retry = null;
   let spy = null;
   let tries = 0;
+  let spyDown = false;
+  let told = null; // what was said of the spy last
   let last = '';
 
   const note = (what, err) => {
@@ -203,6 +214,7 @@ function startLinuxWatch({
   async function lookAtWindows() {
     if (hyprctl) return lookAtHyprland();
     if (!x11 || !tools.xprop) return [];
+    if (spyDown) await askRoot();
     const ids = root.order.slice().reverse();
     if (root.active && !ids.includes(root.active)) ids.unshift(root.active);
     for (const id of cache.keys()) if (!ids.includes(id)) cache.delete(id);
@@ -226,6 +238,17 @@ function startLinuxWatch({
       }
     }
     return ids.filter((id) => cache.has(id)).map((id) => ({ id, props: cache.get(id).props, rect: geometry.get(id) }));
+  }
+
+  // Nobody reports the changes while the spy is dead: what it would report is asked at each look,
+  // rather than keeping the window that was in front when it died.
+  async function askRoot() {
+    Object.assign(root, { active: 0, order: [] });
+    try {
+      for (const line of (await run(tools.xprop, ['-root', ...ROOT_PROPS])).split('\n')) readRootLine(line, root);
+    } catch (err) {
+      note('xprop', err);
+    }
   }
 
   async function lookAtPlayers() {
@@ -275,7 +298,9 @@ function startLinuxWatch({
       const apps = await lookAtPlayers();
       if (stopped) return;
       const media = apps.map((app) => ({ app, type: 'Music' })); // MPRIS does not say which it is
-      const report = buildReport({ monitors: monitors(), windows, active: root.active, desktop: root.desktop, ownPid, exeOf, ledges, media });
+      const i3 = Boolean(root.i3);
+      const tiling = i3 || [env.XDG_CURRENT_DESKTOP, env.XDG_SESSION_DESKTOP, env.DESKTOP_SESSION].some((name) => TILING.test(name ?? ''));
+      const report = buildReport({ monitors: monitors(), windows, active: root.active, desktop: root.desktop, ownPid, exeOf, ledges, media, i3, tiling });
       // Video players: watching.js takes a fullscreen one in front when something keeps the screen
       // on. mpv has no MPRIS support of its own, so a fullscreen mpv counts as playing.
       report.display = apps.some(isVideoPlayer) || path.posix.basename(report.fg?.exe ?? '') === 'mpv';
@@ -303,11 +328,18 @@ function startLinuxWatch({
     if (stopped || hyprctl || !x11 || !tools.xprop) return;
     let pending = '';
     let dead = false;
+    const startedAt = now();
     const fail = (message) => {
       if (stopped || dead) return;
       dead = true;
+      spyDown = true;
       note('xprop -spy', message);
-      if (tries < delays.length) retry = setTimeout(startSpy, delays[tries++]);
+      if (now() - startedAt >= STABLE) tries = 0;
+      const repeat = tries > delays.length && message === told; // a slow try, failing as before
+      retry = setTimeout(startSpy, delays[tries] ?? slow);
+      tries += 1;
+      told = message;
+      if (repeat) return;
       last = '';
       onError(`xprop -spy stopped: ${message}`);
     };
@@ -323,7 +355,10 @@ function startLinuxWatch({
       pending = lines.pop();
       let changed = false;
       for (const line of lines) changed = readRootLine(line, root) || changed;
-      if (changed) dirty = true;
+      if (changed) {
+        dirty = true;
+        spyDown = false; // it is telling again
+      }
       // Several properties often change together. A look already due is not put off again.
       if (changed && !stopped && !soon) {
         soon = true;

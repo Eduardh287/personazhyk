@@ -68,27 +68,27 @@ function askTarget(asks, crew, petAsks) {
 }
 
 // When to open. later(): after a click that may still become four, restarted by each; cancel(): it
-// did; now(): at once. One opening at a time.
+// did; now(): at once. One opening at a time. what: handed to open, as it was at the click.
 function createOpener({ open, delay, timers = globalThis }) {
   let timer = null;
   let running = false;
 
   const cancel = () => timers.clearTimeout(timer);
 
-  async function now() {
+  async function now(what) {
     cancel();
     if (running) return;
     running = true;
     try {
-      await open();
+      await open(what);
     } finally {
       running = false;
     }
   }
 
-  function later() {
+  function later(what) {
     cancel();
-    timer = timers.setTimeout(now, delay);
+    timer = timers.setTimeout(() => now(what), delay);
   }
 
   return { now, later, cancel };

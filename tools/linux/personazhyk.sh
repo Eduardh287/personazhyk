@@ -52,12 +52,14 @@ if [ "${PERSONAZHYK_UID:-$(id -u)}" = 0 ]; then # the variable is for the tests 
   exit 1
 fi
 if ! helper_ready && namespaces_blocked; then
+  # The folder's name may hold an apostrophe: the commands must still be right when copied.
+  sandbox=$(printf '%s' "$here/chrome-sandbox" | sed "s/'/'\\\\''/g")
   tell "Персонажик не може запуститися: ця система (наприклад, Ubuntu 24.04 і новіші) забороняє програмам із власної теки створювати ізоляцію (user namespaces), а без неї Electron не працює.
 
 Щоб дозволити її лише для Персонажика, виконайте в терміналі (потрібен пароль адміністратора):
 
-sudo chown root:root '$here/chrome-sandbox'
-sudo chmod 4755 '$here/chrome-sandbox'
+sudo chown root:root '$sandbox'
+sudo chmod 4755 '$sandbox'
 
 Ці команди можна скопіювати з файлу $log
 Потім запустіть ще раз. Після перенесення теки чи нового архіву команди треба повторити."

@@ -10,7 +10,7 @@ const { install, keepMode, remove, status } = require('../hook/install');
 const { isWayland, x11Relaunch, backend, toDip, physicalMonitors } = require('../src/lib/platform');
 const desktop = require('../src/lib/platform/desktop');
 const { GUARD, hookRuntime } = require('../src/lib/platform/hook-runtime');
-const { redact, distroName, commitOf, collect } = require('../src/lib/platform/diagnostics');
+const { redact, distroName, commitOf, collect, safeLine } = require('../src/lib/platform/diagnostics');
 const { startWatcher } = require('../src/lib/platform/watcher');
 const { readAutostart, writeAutostart } = require('../src/lib/autostart');
 const { watchClient } = require('../src/lib/faceit');
@@ -216,4 +216,22 @@ test('the system report holds no user name and no home path', () => {
   assert.ok(table['Обмеження Wayland']);
   assert.strictEqual(errors.length, 2);
   assert.ok(!JSON.stringify([rows, errors]).includes('olena'));
+});
+
+test('a home folder is hidden in any case, with either slash, also with a space in the name', () => {
+  const who = { home: 'C:\\Users\\Ivan Petrenko', user: 'Ivan Petrenko' };
+  for (const text of ['C:/Users/Ivan Petrenko/x', 'c:\\users\\ivan petrenko\\x', '"C:\\\\Users\\\\Ivan Petrenko\\\\x"']) {
+    assert.doesNotMatch(redact(text, who), /ivan|petrenko/i, text);
+    assert.match(redact(text, who), /^"?~/, text);
+  }
+  assert.strictEqual(redact('by IVAN PETRENKO', who), 'by <user>');
+});
+
+test('every line the pet logs about itself is named in the error report', () => {
+  const src = path.join(__dirname, '..', 'src');
+  const code = fs.readdirSync(src, { recursive: true }).filter((f) => f.endsWith('.js'))
+    .map((f) => fs.readFileSync(path.join(src, f), 'utf8')).join('\n');
+  const lines = [...code.matchAll(/\b(?:logError|log)\(`([^`$]*[^`$ :,(])/g)].map((m) => m[1]);
+  assert.ok(lines.includes('cannot use the settings file'));
+  for (const line of lines) assert.doesNotMatch(safeLine(`2026-01-02T03:04:05.000Z ${line}: x`), /інша помилка/, line);
 });

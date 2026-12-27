@@ -312,3 +312,23 @@ test('an automatic transition waits for nothing but does not cut off the mouse',
   assert.strictEqual(brain.hush(10100, { compact: true, to, fold: true, auto: true }), false);
   assert.ok(brain.hush(10200, { compact: true, to, fold: true })); // asked for by clicks
 });
+
+test('it tells whether the latest work ended with Stop', () => {
+  const done = c.createDone();
+  const busy = [{ id: 'a', state: 'work' }];
+  done.see(0, busy);
+  done.event({ hook_event_name: 'Stop', session_id: 'a' });
+  done.see(20000, []);
+  assert.ok(done.ended());
+  done.see(30000, busy);
+  done.event({ hook_event_name: 'Interrupt', session_id: 'a' });
+  done.see(50000, []);
+  assert.ok(!done.ended());
+});
+
+test('just after the four clicks a further one rests', () => {
+  const clicks = c.createClicks();
+  [0, 100, 200, 300].forEach((t) => clicks.add(t));
+  assert.ok(clicks.resting(700));
+  assert.ok(!clicks.resting(1400));
+});

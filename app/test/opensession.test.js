@@ -74,3 +74,14 @@ test('every click starts the wait anew, and only one opening runs at a time', as
   opener.now();
   assert.strictEqual(opened, 2);
 });
+
+test('a later opening is of what was clicked', async () => {
+  let fire;
+  const opened = [];
+  const opener = createOpener({ open: async (id) => opened.push(id), delay: 2500, timers: { setTimeout: (fn) => { fire = fn; }, clearTimeout() {} } });
+  let asking = 'a';
+  opener.later(asking);
+  asking = 'b';
+  await fire();
+  assert.deepStrictEqual(opened, ['a']);
+});

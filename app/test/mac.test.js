@@ -136,6 +136,36 @@ test('a script that goes silent is killed and started again', async () => {
   watcher.stop();
 });
 
+test('a script that keeps failing is tried on slowly, and said once', async (t) => {
+  const started = [];
+  const errors = [];
+  const reports = [];
+  const watcher = startMacWatch({
+    monitors: () => [{ bounds: MONITOR }], delays: [1], slow: 5, pmset: async () => '',
+    onReport: (r) => reports.push(r), onError: (m) => errors.push(m),
+    spawnChild: () => { started.push(child()); return started.at(-1); },
+  });
+  t.after(() => watcher.stop());
+  const running = async (i) => {
+    for (let n = 0; n < 100 && started.length <= i; n += 1) await wait(5);
+  };
+  for (let i = 0; i < 5; i += 1) {
+    await running(i);
+    started[i].emit('close', 1);
+  }
+  assert.strictEqual(errors.length, 2);
+  // One that reports once and dies: not news, but what it told is taken back.
+  for (let i = 5; i < 8; i += 1) {
+    await running(i);
+    started[i].stdout.write(`${JSON.stringify({ windows: [window(3, 7, MONITOR)], paths: PATHS })}\n`);
+    await wait(20);
+    assert.notStrictEqual(reports.at(-1), null);
+    started[i].emit('close', 1);
+    assert.strictEqual(reports.at(-1), null);
+  }
+  assert.strictEqual(errors.length, 2);
+});
+
 test('the script for osascript is valid JavaScript and asks for no window title', () => {
   const script = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'platform', 'mac-windows.js'), 'utf8');
   assert.doesNotThrow(() => new Function(script));
@@ -186,4 +216,28 @@ test('the hook runs through the pet itself and "about" speaks of macOS without n
   assert.match(text, /macOS 15\.5/);
   assert.match(text, /Apple M2/);
   assert.ok(!text.includes('olha'));
+});
+
+test('LibreOffice and PyCharm are known by the names the pet looks for', () => {
+  const name = (app, exe) => programName(`/Applications/${app}.app/Contents/MacOS/${exe}`).split('/').pop();
+  assert.strictEqual(name('LibreOffice', 'soffice'), 'soffice.bin');
+  assert.strictEqual(name('PyCharm CE', 'pycharm'), 'pycharm');
+});
+
+test('no report comes out of a script that died while pmset was answering', async (t) => {
+  const started = [];
+  const reports = [];
+  let answer;
+  const watcher = startMacWatch({
+    monitors: () => [{ bounds: MONITOR }], delays: [60000], onReport: (r) => reports.push(r), onError: () => {},
+    pmset: () => new Promise((resolve) => { answer = resolve; }),
+    spawnChild: () => { started.push(child()); return started.at(-1); },
+  });
+  t.after(() => watcher.stop());
+  started[0].stdout.write(`${JSON.stringify({ windows: [window(3, 7, MONITOR)], paths: PATHS })}\n`);
+  await wait(10);
+  started[0].emit('close', 1);
+  answer('');
+  await wait(10);
+  assert.deepStrictEqual(reports, []);
 });

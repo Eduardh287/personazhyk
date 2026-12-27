@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { createTracker, WORK_TTL, ASK_TTL } = require('../src/lib/states');
+const { createTracker, CLOUD_MOST, WORK_TTL, ASK_TTL } = require('../src/lib/states');
 
 function run(...events) {
   const tracker = createTracker();
@@ -78,4 +78,58 @@ test('silent sessions expire', () => {
   assert.strictEqual(run(['PermissionRequest']).state(WORK_TTL + 1), 'ask');
   assert.strictEqual(run(['PermissionRequest']).state(ASK_TTL + 1), 'idle');
   assert.strictEqual(run(['Notification', { notification_type: 'permission_prompt' }]).state(ASK_TTL + 1), 'idle');
+});
+
+test('a shift of time keeps what was waiting and working, and a dead session is still forgotten', () => {
+  const tracker = createTracker();
+  tracker.apply({ hook_event_name: 'PermissionRequest', session_id: 'a' }, 0);
+  tracker.apply({ hook_event_name: 'PreToolUse', session_id: 'b' }, 0);
+  const slept = 24 * 60 * 60 * 1000;
+  tracker.shift(slept);
+  assert.strictEqual(tracker.active(slept + 1000).length, 2);
+  assert.ok(tracker.alive(slept + 1000).has('a'));
+  assert.strictEqual(tracker.active(slept + WORK_TTL + 1).length, 1);
+  assert.strictEqual(tracker.state(slept + ASK_TTL + 1), 'idle');
+});
+
+test('a question is answered by the result of its own tool, not of one that ran beside it', () => {
+  const bash = ['PermissionRequest', { tool_name: 'Bash' }];
+  const read = ['PostToolUse', { tool_name: 'Read' }];
+  assert.strictEqual(state(bash, read), 'ask');
+  assert.strictEqual(state(bash, ['PostToolUseFailure', { tool_name: 'Read' }]), 'ask');
+  assert.strictEqual(state(bash, ['Notification', { notification_type: 'permission_prompt' }], read), 'ask');
+  assert.strictEqual(state(bash, read, ['PostToolUse', { tool_name: 'Bash' }]), 'work');
+  for (const next of [['PreToolUse', { tool_name: 'Read' }], ['UserPromptSubmit']]) {
+    assert.strictEqual(state(bash, next), 'work', next[0]);
+  }
+  assert.strictEqual(state(bash, ['Stop']), 'idle');
+  assert.strictEqual(run(bash, read).state(ASK_TTL + 1), 'idle');
+});
+
+test('cloud sessions that have ended do not count against the most that are followed', () => {
+  const tracker = createTracker();
+  const send = (id, name) => tracker.apply({ hook_event_name: name, session_id: id, cloud: true }, 0);
+  for (let i = 0; i < CLOUD_MOST; i += 1) {
+    send(`old${i}`, 'UserPromptSubmit');
+    send(`old${i}`, 'Stop');
+  }
+  send('new', 'PermissionRequest');
+  assert.strictEqual(tracker.state(1), 'ask');
+});
+
+test('with several permissions pending the question stays until each tool has its result', () => {
+  const ask = (tool_name) => ['PermissionRequest', { tool_name }];
+  const got = (tool_name) => ['PostToolUse', { tool_name }];
+  const two = [ask('Bash'), ask('Edit')];
+  assert.strictEqual(state(...two, got('Edit')), 'ask');
+  assert.strictEqual(state(...two, got('Bash')), 'ask');
+  assert.strictEqual(state(...two, got('Bash'), got('Edit')), 'work');
+  assert.strictEqual(state(ask('Bash'), ask('Bash'), got('Bash')), 'ask');
+  assert.strictEqual(state(ask('Bash'), ask('Bash'), got('Bash'), got('Bash')), 'work');
+  assert.strictEqual(state(...two, ['Stop']), 'idle');
+  assert.strictEqual(state(...two, ['PreToolUse', { tool_name: 'Read' }]), 'work');
+  assert.strictEqual(run(...two, got('Bash')).state(ASK_TTL + 2), 'idle');
+  // The question of Claude itself, told of by two events, is answered once.
+  const own = 'AskUserQuestion';
+  assert.strictEqual(state(['PreToolUse', { tool_name: own }], ask(own), got(own)), 'work');
 });

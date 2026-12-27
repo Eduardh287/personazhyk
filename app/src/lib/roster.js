@@ -87,7 +87,10 @@ function createRoster() {
         ...(byId.get(id).cloud ? { cloud: true } : {}),
       })),
       extra: Math.max(0, others.length - shown.length),
-      helpers: helpers.map((id) => ({ id, project: projectOf(owner.get(id)), color: colorOf(owner.get(id)) })),
+      helpers: helpers.map((id) => ({
+        id, project: projectOf(owner.get(id)), color: colorOf(owner.get(id)),
+        ...(byId.get(owner.get(id))?.cloud ? { cloud: true } : {}),
+      })),
       managers: [...managers.values()],
       // The pet's own session, when its project's manager may come to it.
       own: main?.folder ? { id: mainId, project: projectOf(mainId), asking: main.state === 'ask' } : null,

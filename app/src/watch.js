@@ -5,10 +5,13 @@ const { parseReport } = require('./lib/report');
 
 const RETRY = [5000, 30000, 120000]; // waits before starting a dead watcher again
 const STABLE = 10 * 60 * 1000; // after running this long it gets all its tries back
+const SLOW = 3 * 60 * 1000; // once those are used up, it is still tried now and then
 
 // Runs watch.ps1 as a child. The script is passed as -Command text, so no execution policy
-// flags are needed. onReport(report) reports changes; onError(message) is called each time it dies.
-function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = RETRY, systemRoot = process.env.SystemRoot }) {
+// flags are needed. onReport(report) reports changes; onError(message) is called when it dies, though
+// not for every slow try that only fails the same way; a report such a try had sent is taken back with
+// onReport(null).
+function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = RETRY, slow = SLOW, systemRoot = process.env.SystemRoot }) {
   const script = fs.readFileSync(path.join(__dirname, 'watch.ps1'), 'utf8');
   const exe = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   // Add-Type writes temporary files: keep them inside the app's own folder.
@@ -16,6 +19,8 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
 
   let stopped = false;
   let tries = 0;
+  let told = null; // what was said last
+  let reported = false; // a report is out that nothing has taken back
   let timer = null;
   let child = null;
   // For «Про систему»: counts only.
@@ -36,8 +41,13 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
       lastError = String(message).slice(0, 500);
       child?.kill();
       if (Date.now() - startedAt >= STABLE) tries = 0;
-      if (tries < delays.length) timer = setTimeout(run, delays[tries++]);
-      onError(message);
+      const repeat = tries > delays.length && message === told; // a slow try, failing as before
+      timer = setTimeout(run, delays[tries] ?? slow);
+      tries += 1;
+      told = message;
+      if (!repeat) onError(message);
+      else if (reported) onReport(null);
+      reported = false;
     };
 
     child = null;
@@ -60,6 +70,7 @@ function startWatch({ tempDir, onReport, onError, spawnChild = spawn, delays = R
         if (!report) continue;
         reports += 1;
         latest = report;
+        reported = true;
         onReport(report);
       }
     });

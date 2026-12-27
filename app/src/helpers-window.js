@@ -123,6 +123,15 @@ function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {}
     if (waits.length > 0) timer = setTimeout(() => update(), Math.min(...waits) + 50);
   }
 
+  // The clock was set back: the walks go on from where they are.
+  function shift(by) {
+    const moved = (h) => ({ ...h, entered: h.entered + by, left: h.left === null ? null : h.left + by });
+    crew = crew.map(moved);
+    deskCrew = deskCrew.map(moved);
+    for (const look of looks.values()) if (look.askedAt !== null) look.askedAt += by;
+    if (managerUntil > 0) managerUntil += by;
+  }
+
   // Compact mode: everybody is gone at once.
   function clear() {
     clearTimeout(timer);
@@ -137,7 +146,7 @@ function createHelpers({ pet, areaOf, gap, offCentre, onError, manage = () => {}
   // Is anybody shown?
   const busy = () => win !== null;
 
-  return { update, clear, busy };
+  return { update, clear, busy, shift };
 }
 
 module.exports = { createHelpers };

@@ -150,29 +150,48 @@ $('project-new').addEventListener('keydown', (e) => e.key === 'Enter' && addByNa
 
 const SLOT_TITLES = { head: 'Голова', eyes: 'Очі', neck: 'Шия' };
 const MOODS = { glad: 'радісний', ordinary: 'звичайний', sad: 'сумний' };
-let paintedItems = '';
+// A film costume takes the place of the things: say why they are not to be seen.
+function renderCostume(until) {
+  $('costume-note').hidden = !until;
+  if (!until) return;
+  const day = new Date(`${until}T00:00`).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' });
+  $('costume-note').textContent = `Зараз жучок у костюмі під прем'єру фільму (до ${day} включно), тому вибраних речей під ним не видно. `
+    + 'Вимкнути костюм: «Поведінка» → «Тематичні образи: ігри та кіно».';
+}
+
+const itemButtons = new Map(); // 'slot/id' -> its button
 
 function renderMemory({ level, xp, next, tasks, passed, failed, mood, items }) {
   $('level').textContent = `Рівень ${level}. Задач виконано: ${xp}${next === null ? '' : `, до наступного рівня ще ${next - xp}`}.`;
   $('mood').textContent = `Настрій: ${MOODS[mood]}. Сьогодні задач: ${tasks}, тести пройшли ${passed}, впали ${failed}.`;
   const { outfit = {} } = state.settings;
-  const look = JSON.stringify([outfit, items.map((item) => item.open)]);
-  if (look === paintedItems) return; // rebuilding would take the focus
-  paintedItems = look;
-  $('items').replaceChildren(...Object.entries(SLOT_TITLES).flatMap(([slot, title]) => [
-    element('h3', { textContent: title }),
-    element('div', { className: 'buttons' }, ...[{ id: '', title: 'Нічого', open: true }, ...items.filter((item) => item.slot === slot)]
-      .map((item) => element('button', {
-        textContent: item.open ? item.title : `${item.title} (з рівня ${item.level})`,
-        disabled: !item.open,
-        ariaPressed: String(item.id === (outfit[slot] ?? '')),
-        onclick: async () => {
-          await call(host.set('wear', { slot, id: item.id }));
-          const fresh = await call(host.get());
-          if (fresh) render(fresh);
-        },
-      }))),
-  ]));
+  const slots = Object.entries(SLOT_TITLES).map(([slot, title]) =>
+    [slot, title, [{ id: '', title: 'Нічого', open: true }, ...items.filter((item) => item.slot === slot)]]);
+  // Built once, then changed in place: rebuilding would take the focus from the owner.
+  if (slots.some(([slot, , list]) => list.some((item) => !itemButtons.has(`${slot}/${item.id}`)))) {
+    $('items').replaceChildren(...slots.flatMap(([slot, title, list]) => [
+      element('h3', { textContent: title }),
+      element('div', { className: 'buttons' }, ...list.map((item) => {
+        const button = element('button', {
+          onclick: async () => {
+            await call(host.set('wear', { slot, id: item.id }));
+            const fresh = await call(host.get());
+            if (fresh) render(fresh);
+          },
+        });
+        itemButtons.set(`${slot}/${item.id}`, button);
+        return button;
+      })),
+    ]));
+  }
+  for (const [slot, , list] of slots) {
+    for (const item of list) {
+      const button = itemButtons.get(`${slot}/${item.id}`);
+      button.textContent = item.open ? item.title : `${item.title} (з рівня ${item.level})`;
+      button.disabled = !item.open;
+      button.ariaPressed = String(item.id === (outfit[slot] ?? ''));
+    }
+  }
 }
 
 function cloudText({ listening, heard, problem } = {}) {
@@ -251,6 +270,8 @@ function renderHours(schedule) {
   const next = JSON.stringify(schedule);
   if (next === shownHours || $('hours').contains(document.activeElement) && document.activeElement.type === 'time') return;
   shownHours = next;
+  // The rows are built anew: the focus goes back to the same control.
+  const focused = $('hours').contains(document.activeElement) ? document.activeElement.dataset.at : null;
   $('hours').replaceChildren(...Object.entries(HOURS).map(([name, title]) => {
     const edit = (change) => {
       const copy = structuredClone(state.schedule);
@@ -264,13 +285,28 @@ function renderHours(schedule) {
         ariaLabel: `${title}: ${end ? 'до' : 'з'}`,
         onchange: (e) => e.target.value && edit((list) => { list[i][end] = e.target.value; }),
       })),
-      element('button', { textContent: '×', title: 'Прибрати проміжок', onclick: () => edit((list) => list.splice(i, 1)) })));
+      at(`${name}/x${i}`, element('button', { textContent: '×', title: 'Прибрати проміжок', onclick: () => edit((list) => list.splice(i, 1)) }))));
     const add = element('button', {
       textContent: '+', title: 'Додати проміжок', disabled: schedule[name].length >= 4,
       onclick: () => edit((list) => list.push(['12:00', '13:00'])),
     });
+    at(`${name}/+`, add);
     return element('div', { className: 'hours' }, element('b', { textContent: title }), ...ranges, add);
   }));
+  if (!focused) return;
+  const [name, what] = focused.split('/');
+  const count = schedule[name].length;
+  const places = new Map([...$('hours').querySelectorAll('button')].map((button) => [button.dataset.at, button]));
+  // Gone or switched off: the nearest «×», then the row's «+».
+  const same = places.get(focused);
+  const cross = places.get(`${name}/x${Math.min(count - 1, what === '+' ? count - 1 : Number(what.slice(1)))}`);
+  (same && !same.disabled ? same : cross ?? places.get(`${name}/+`))?.focus();
+}
+
+// Remembers which control of the schedule this is.
+function at(where, node) {
+  node.dataset.at = where;
+  return node;
 }
 
 // Built once, then only ticked: rebuilding would take the focus from the owner.
@@ -323,6 +359,9 @@ function render(next) {
   const { settings, hooks } = state;
   $('status').textContent = `${PET[state.pet]} ${CLAUDE[state.claude]}`;
   $('toggle').textContent = state.pet === 'stopped' ? 'Показати жучка' : 'Зупинити жучка';
+  // An alert written again is read out again, also with the same words.
+  if ($('warning').textContent !== (state.warning ?? '')) $('warning').textContent = state.warning ?? '';
+  $('warning').hidden = !state.warning;
   $('notice').textContent = state.notice?.text ?? '';
   $('notice').hidden = !state.notice?.text;
   $('recover').hidden = !state.notice?.recover;
@@ -333,12 +372,14 @@ function render(next) {
   for (const button of all('#character button')) button.ariaPressed = String(button.dataset.character === settings.character);
   for (const button of all('#browser button')) button.ariaPressed = String(button.dataset.browser === settings.browserMedia);
   if (document.activeElement !== $('name')) $('name').value = settings.name;
-  if (document.activeElement !== $('birthday')) $('birthday').value = settings.birthday;
+  // A date that was refused stays as typed, to be corrected.
+  if (document.activeElement !== $('birthday') && !$('birthday').dataset.refused) $('birthday').value = settings.birthday;
   if (document.activeElement !== $('city')) $('city').value = settings.city;
   $('weather-status').textContent = weatherText(state.weather);
   $('cloud-status').textContent = cloudText(state.cloud);
   $('cloudPlugin').disabled = !settings.cloud;
   $('newChannel').disabled = !settings.cloud;
+  renderCostume(state.costumeUntil);
   renderMemory(state.memory);
   for (const box of all('input[data-key]')) box.checked = settings[box.dataset.key];
   $('faceit-hint').textContent = state.platform && state.platform !== 'win32' ? 'Клієнт FACEIT є лише для Windows, тому тут ця галочка нічого не робить.'
@@ -365,6 +406,8 @@ function render(next) {
 
 function showTab(tab) {
   if (!all('nav button').some((button) => button.dataset.tab === tab)) return;
+  // The tabs share one scrolling area: a new one starts at its top.
+  if ($(tab).hidden) document.querySelector('main').scrollTop = 0;
   for (const button of all('nav button')) button.classList.toggle('on', button.dataset.tab === tab);
   for (const section of all('section')) section.hidden = section.id !== tab;
   say('');
@@ -392,7 +435,9 @@ $('name').addEventListener('change', async () => {
 });
 $('birthday').addEventListener('change', async () => {
   say('');
-  await call(host.set('birthday', $('birthday').value));
+  const answer = await host.set('birthday', $('birthday').value);
+  $('birthday').dataset.refused = answer.ok ? '' : 'yes';
+  if (!answer.ok) return say(answer.error, true);
   $('birthday').blur(); // show what is stored
   call(host.get()).then((fresh) => fresh && render(fresh));
 });

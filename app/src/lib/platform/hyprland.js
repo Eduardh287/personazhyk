@@ -41,13 +41,24 @@ const sameWorkspace = (a, b) => {
   return Boolean(key) && a[key] === b[key];
 };
 
+// Hyprland scales in steps of 1/120 and prints two decimals only: 1.33 is 4/3. It keeps to scales
+// that give whole logical sizes, so the step near the printed number that does is the real one.
+function realScale(printed, width, height) {
+  const whole = (side, steps) => (side * 120) % steps === 0;
+  const near = [];
+  for (let steps = Math.ceil((printed - 0.005) * 120); steps <= (printed + 0.005) * 120; steps += 1) {
+    if (whole(width, steps) && whole(height, steps)) near.push(steps / 120);
+  }
+  return near.sort((a, b) => Math.abs(a - printed) - Math.abs(b - printed))[0] ?? printed;
+}
+
 // "hyprctl -j monitors" as Electron-like displays, in the compositor's own coordinates. The monitor
 // at the origin comes first and stands for the primary one.
 function parseMonitors(text) {
   const list = parseJson(text)
     .filter((m) => !m.disabled && (m.mirrorOf ?? 'none') === 'none')
     .map((m) => {
-      const scale = m.scale || 1;
+      const scale = realScale(m.scale || 1, m.width, m.height);
       const turned = (m.transform ?? 0) % 2 === 1;
       const width = Math.round((turned ? m.height : m.width) / scale);
       const height = Math.round((turned ? m.width : m.height) / scale);
@@ -99,7 +110,7 @@ function watchedWindows(clients, monitors) {
       id: Number(c.address),
       rect: c.rect,
       props: {
-        pid: c.pid, fullscreen: c.fullscreen, maximized: c.maximized, hidden: false, above: c.pinned, overlay: false,
+        pid: c.pid, ...(c.floating ? {} : { tiled: true }), fullscreen: c.fullscreen, maximized: c.maximized, hidden: false, above: c.pinned, overlay: false,
         desktop: null, frame: [0, 0, 0, 0], shadow: [0, 0, 0, 0],
       },
     })),

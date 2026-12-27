@@ -90,3 +90,31 @@ test('names are painted over every bug and bubble, and a manager keeps clear of 
   const worker = Math.min(...frame.filter((op) => op.color === '#EC8B3C').map((op) => op.rect[0]));
   assert.ok(Math.max(...jacket.map((op) => op.rect[0] + op.rect[2])) <= worker, 'too close');
 });
+
+test('at the top of a screen the cloud over another session stays in view, its name under it', () => {
+  const desk = { id: 'b', project: 'p', color: 'orange', label: 'гілка 1', asking: false, cloud: true, seat: 0, entered: 0, left: null, walk: 800 };
+  const message = {
+    crew: [], desks: [desk], seats: [], deskSeats: [300], deskWidth: 104, badge: 0, extra: 0, from: 700, origin: 0, pet: 420, petHalf: 36,
+    petSpot: 450, petFlip: true, width: 700, own: null, managers: [],
+  };
+  const CLOUD = ['#5B87C4', '#FFFFFF']; // its edge and inside
+  const WAVES = ['#4C8FE0', '#9CC4F2'];
+  for (const roof of [0, 40, 70]) {
+    const page = openPage(1);
+    let frame;
+    let waves = 0;
+    let cloudTop;
+    for (let at = 1000; at <= 3000; at += 250) {
+      frame = page.show({ ...message, roof }, at);
+      // The cloud is above the desk: nothing of the desk itself is this white and this high.
+      const cloud = frame.filter((op) => op.color === CLOUD[0] && op.rect);
+      cloudTop = Math.min(...cloud.map((op) => op.rect[1]));
+      waves += frame.filter((op) => WAVES.includes(op.color) && op.rect && op.rect[1] > cloudTop + 12 && op.rect[1] < cloudTop + 45).length;
+      assert.ok(cloudTop >= roof, `cloud at ${cloudTop}, edge at ${roof}`);
+    }
+    const name = frame.findIndex((op) => op.text === 'гілка 1');
+    const top = frame.slice(0, name).findLast((op) => op.pill).box[1];
+    if (roof === 0) assert.ok(waves > 0 && top + 14 <= cloudTop, 'as before with room enough');
+    else assert.ok(waves === 0 && top >= cloudTop + 12, `${roof}: ${waves} waves, name ${top}, cloud ${cloudTop}`);
+  }
+});

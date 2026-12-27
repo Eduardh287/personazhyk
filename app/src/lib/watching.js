@@ -20,19 +20,29 @@ const PLAYERS = ['vlc.exe', 'mpc-hc.exe', 'mpc-hc64.exe', 'mpc-be64.exe', 'mpv.e
 const norm = (p) => String(p ?? '').toLowerCase().replace(/\//g, '\\');
 const baseName = (p) => norm(p).split('\\').pop();
 
-// Executables under a Steam library or a Riot Games folder, or listed by the user
-// (an exe name, a full path or a folder).
-function isGame(exe, list = []) {
-  const path = norm(exe);
-  if (!path) return false;
-  if (path.includes('\\steamapps\\common\\')) return true;
-  if (path.includes('\\riot games\\') && !path.includes('\\riot client\\')) return true;
+// Tools sold on Steam, and the League client (the match itself is another program).
+const TOOL_FOLDERS = ['blender', 'aseprite', 'obs studio', 'wallpaper_engine', 'steamvr'];
+const NOT_GAMES = /^leagueclient(ux(render)?)?\.exe$/;
+
+function listed(path, list) {
   return list.some((entry) => {
     const item = norm(entry).replace(/\\+$/, '');
     if (!item) return false;
     if (!item.includes('\\')) return baseName(path) === item;
     return path === item || path.startsWith(`${item}\\`);
   });
+}
+
+// Executables under a Steam library or a Riot Games folder, or listed by the user
+// (an exe name, a full path or a folder). list.notGames: what the user says is not one.
+function isGame(exe, list = []) {
+  const path = norm(exe);
+  if (!path || listed(path, list.notGames ?? [])) return false;
+  if (listed(path, list)) return true;
+  if (NOT_GAMES.test(baseName(path))) return false;
+  const steam = path.split('\\steamapps\\common\\')[1];
+  if (steam !== undefined) return !TOOL_FOLDERS.includes(steam.split('\\')[0]);
+  return path.includes('\\riot games\\') && !path.includes('\\riot client\\');
 }
 
 const isBrowser = (app) => BROWSERS.some((name) => String(app).toLowerCase().includes(name));
@@ -128,6 +138,8 @@ function createWatcher() {
       const covered = screen?.full && (screen.cover ?? 0) !== session.window;
       if (session?.kind === 'video' && (covered || changed)) session = null;
     }
+    // Its monitor has been unplugged while nothing showed where it went: nothing is left to watch.
+    if (session && report.screens?.length && !report.screens[session.screen]) session = null;
     if (session && now - session.seen >= GRACE) session = null;
     return session && { kind: session.kind, screen: session.screen, since: session.since };
   }
@@ -138,15 +150,29 @@ function createWatcher() {
   // The exe of the game that is on, or null: it tells the genre.
   const game = () => (session?.kind === 'game' ? session.exe : null);
 
+  // The computer slept: that time was neither watched nor played.
+  function slept(ms) {
+    if (session) session.since += ms;
+  }
+
+  // The clock was set back: the remembered times go back with it.
+  function shift(by) {
+    if (session) Object.assign(session, { since: session.since + by, seen: session.seen + by });
+    if (pending) pending.since += by;
+  }
+
   // music: is something playing that is only sound?
-  return { update, due, game, music: () => music };
+  return { update, due, game, slept, shift, music: () => music };
 }
 
 // The user's own list of games. Created on first start, never overwritten.
 function loadGames(file) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-    return Array.isArray(data?.games) ? data.games.filter((g) => typeof g === 'string') : [];
+    const strings = (value) => (Array.isArray(value) ? value.filter((g) => typeof g === 'string') : []);
+    const games = strings(data?.games);
+    const not = strings(data?.notGames);
+    return not.length ? Object.assign(games, { notGames: not }) : games;
   } catch (err) {
     if (err.code === 'ENOENT') {
       try {

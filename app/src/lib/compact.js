@@ -45,6 +45,7 @@ const SHELL = ['startmenuexperiencehost', 'searchhost', 'searchapp', 'shellexper
 
 const CLICKS = 4; // this many quick clicks switch the compact mode
 const CLICKS_WITHIN = 2500; // ms
+const REST_AFTER = 1000; // ms after a switch in which a further quick click does nothing
 const APART = 3 * 60 * 1000; // between two transitions nobody asked for
 const WORTH_DONE = 10 * 1000; // shorter work gets no "done" mark
 const DONE_FOR = 4000;
@@ -153,7 +154,13 @@ function createFront() {
     return waits ? Math.max(0, current.since + REST - now) : Infinity;
   }
 
-  return { see, grab, mode, due, current: () => current };
+  // The clock was set back.
+  function shift(by) {
+    current = { ...current, since: current.since + by };
+    if (pending) pending = { ...pending, since: pending.since + by };
+  }
+
+  return { see, grab, mode, due, shift, current: () => current };
 }
 
 // Where the pet's home box goes for this program: where the user left it for it, else the right edge
@@ -168,6 +175,7 @@ function spotFor(settings, program, areas, size) {
 // add(now) is true at the fourth quick click. watching: a video or game is on, such clicks do not count.
 function createClicks() {
   let times = [];
+  let switched = -Infinity;
   return {
     add(now, watching = false) {
       if (watching) {
@@ -177,11 +185,18 @@ function createClicks() {
       times = [...times.filter((at) => now - at < CLICKS_WITHIN), now];
       if (times.length < CLICKS) return false;
       times = [];
+      switched = now;
       return true;
     },
+    // Has it only just switched? A fifth click of the same series must not open anything.
+    resting: (now) => now >= switched && now - switched < REST_AFTER,
     // How many clicks the series that is going on has.
     count: () => times.length,
     reset() { times = []; },
+    shift(by) {
+      times = times.map((at) => at + by);
+      switched += by;
+    },
   };
 }
 
@@ -191,6 +206,7 @@ function createTransitions() {
   return {
     may: (now, clicked) => clicked || now - last >= APART || now < last,
     played(now, clicked) { if (!clicked) last = now; },
+    shift(by) { last += by; },
   };
 }
 
@@ -200,6 +216,7 @@ function createDone() {
   const busy = new Map(); // session id -> busy since
   const stopped = new Set(); // ids whose latest turn ended with Stop
   let until = 0;
+  let well = false; // the latest work to end did so with Stop
   return {
     // A hook event. A subagent's own events do not change how the turn ended.
     event({ hook_event_name: name, session_id: id, agent_id: agent }) {
@@ -209,15 +226,24 @@ function createDone() {
     },
     // sessions: tracker.active(now). Returns whether the mark is on.
     see(now, sessions) {
+      const ended = [];
       for (const [id, since] of busy) {
         if (sessions.some((s) => s.id === id)) continue;
-        if (stopped.delete(id) && now - since >= WORTH_DONE) until = now + DONE_FOR;
+        ended.push(stopped.delete(id));
+        if (ended.at(-1) && now - since >= WORTH_DONE) until = now + DONE_FOR;
         busy.delete(id);
       }
+      if (ended.length > 0) well = ended.includes(true);
       for (const s of sessions) if (s.state === 'work' && !busy.has(s.id)) busy.set(s.id, now);
       return now < until;
     },
     due: (now) => (now < until ? until - now : Infinity),
+    // Is there something to celebrate in the work that has just ended, as of the latest see()?
+    ended: () => well,
+    shift(by) {
+      for (const [id, since] of busy) busy.set(id, since + by);
+      if (until > 0) until += by;
+    },
   };
 }
 

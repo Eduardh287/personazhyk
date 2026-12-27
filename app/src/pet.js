@@ -689,8 +689,10 @@
     },
     hide({ tick = 0, t = tick }) {
       const down = gate(t, 16, 3.5, 12.5);
+      // Sunk that low, what hangs from the neck would show under the sofa: cut off at its bottom.
+      const sunk = sitter({}, 0, 4 * down).filter(([, y]) => y < 13).map(([x, y, w, h, c]) => [x, y, w, Math.min(h, 13 - y), c]);
       return [
-        ...sitter({}, 0, 4 * down),
+        ...sunk,
         ...blanket(lerp(4, 1, down), lerp(4, 7, down)),
         ...(down === 1 ? [[3, 0, 2, 2, DARK], [13, 0, 2, 2, DARK]] : []),
         ...sofa(), ...popcorn(),
@@ -2004,13 +2006,14 @@
   };
 
   // The box beside the pet while an update waits: at the left edge, never mirrored or repainted.
-  const BOX_EDGE = -10;
+  const BOX_EDGE = -10; // no narrower than this, to stand clear of the pet
+  const BOX_WIDTH = 6;
   const boxAt = (frame) => [gridOf(frame).x, 9];
   // Is the point on that box?
   function boxHit(px, py, frame = {}) {
     if (!frame.box) return false;
     const [x, y] = boxAt(frame);
-    return px >= x && px < x + 6 && py >= y && py < y + 5;
+    return px >= x && px < x + BOX_WIDTH && py >= y && py < y + 5;
   }
 
   // The marks of compact mode, over the bug's right shoulder. mark: { ask: { color, count } } while
@@ -2032,10 +2035,13 @@
   }
 
   // The visible area of a frame: a mark needs the room over the bug that the desk has, and the box
-  // of an update the room to the left.
+  // of an update room of its own beside the picture, as much on each side so the pet stays put.
   function gridOf({ scene, mark, box }) {
     let grid = GRIDS[scene];
-    if (box && grid.x > BOX_EDGE) grid = { ...grid, x: BOX_EDGE, w: 18 - 2 * BOX_EDGE };
+    if (box) {
+      const x = Math.min(BOX_EDGE, grid.x - BOX_WIDTH);
+      grid = { ...grid, x, w: 18 - 2 * x };
+    }
     if (!mark) return grid;
     const x = Math.min(grid.x, desk.x);
     const y = Math.min(grid.y, desk.y);

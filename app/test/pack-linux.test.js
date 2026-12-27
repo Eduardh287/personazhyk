@@ -81,7 +81,7 @@ test('the archive holds the runtime and the app, with the right modes', (t) => {
   assert.strictEqual(files.get('personazhyk/locales/').type, '5');
   assert.deepStrictEqual([files.get('personazhyk/libalias').type, files.get('personazhyk/libalias').link], ['2', 'libfake.so']);
   assert.ok(!files.get('personazhyk/personazhyk.sh').data.includes('\r'));
-  assert.deepStrictEqual(JSON.parse(files.get('personazhyk/resources/app/build-info.json').data), { version: '0.2.0', commit: 'abc1234' });
+  assert.deepStrictEqual(JSON.parse(files.get('personazhyk/resources/app/build-info.json').data), { version: '0.2.1', commit: 'abc1234' });
   assert.ok(![...files.keys()].some((n) => /node_modules|\/test\/|\.git|package-lock/.test(n)));
 });
 
@@ -164,4 +164,21 @@ test('a start with the system stays in the foreground', { skip: !shell }, (t) =>
   const { dir, start } = unpacked(t, 'sleep 3; echo "$*" >done');
   assert.strictEqual(start({ PERSONAZHYK_GRACE: '1' }, ['--autostart']).status, 0);
   assert.match(fs.readFileSync(path.join(dir, 'done'), 'utf8'), /--autostart/);
+});
+
+// Linux only: a shell on Windows prints the folder its own way (/tmp/... for C:\...).
+test('the printed commands work for a folder with an apostrophe in its name', { skip: !shell || process.platform === 'win32' }, (t) => {
+  const { dir } = unpacked(t, 'true');
+  const odd = path.join(dir, "Ann's pet");
+  fs.mkdirSync(odd);
+  fs.copyFileSync(path.join(dir, 'personazhyk.sh'), path.join(odd, 'personazhyk.sh'));
+  fs.writeFileSync(path.join(dir, 'proc', 'kernel', 'apparmor_restrict_unprivileged_userns'), '1\n');
+  const blocked = spawnSync('sh', [path.join(odd, 'personazhyk.sh')], {
+    cwd: dir, encoding: 'utf8',
+    env: { ...process.env, XDG_CONFIG_HOME: 'config', PERSONAZHYK_PROC: path.join(dir, 'proc'), PERSONAZHYK_NO_DIALOG: '1', PERSONAZHYK_MACHINE: 'x86_64', PERSONAZHYK_UID: '1000' },
+  });
+  const line = blocked.stderr.split('\n').find((l) => l.startsWith('sudo chmod 4755 '));
+  const told = spawnSync('sh', ['-c', `printf %s ${line.slice('sudo chmod 4755 '.length)}`], { encoding: 'utf8' });
+  assert.strictEqual(told.status, 0, told.stderr);
+  assert.strictEqual(told.stdout, path.join(fs.realpathSync(odd), 'chrome-sandbox'));
 });

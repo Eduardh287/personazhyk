@@ -316,3 +316,46 @@ test('a turn the rate limit stopped is not celebrated', () => {
   assert.ok(frames.every((f) => f.scene !== 'celebrate'));
   assert.strictEqual(frames.at(-1).scene, 'nobattery');
 });
+
+test('after a long question it does not dash off at once', () => {
+  const brain = createBrain({ rng: () => 0.7 }); // its own activity would be a run
+  run(brain, {}, 0, 5000);
+  run(brain, { claude: 'ask' }, 5000, 5 * 60 * 1000);
+  const after = run(brain, {}, 5 * 60 * 1000 + 1000, 5 * 60 * 1000 + 25 * 1000);
+  assert.ok(after.every((f) => !f.moving && f.x === home.x), String(names(after)));
+});
+
+test('work that did not end with Stop is not celebrated, nor is work that ended long ago', () => {
+  const failed = createBrain({ rng: seeded(1) });
+  run(failed, {}, 0, 5000);
+  run(failed, { claude: 'work' }, 5000, 30000);
+  assert.ok(!names(run(failed, { ended: false }, 30100, 40000)).includes('celebrate'));
+  const late = createBrain({ rng: seeded(1) });
+  late.watch(0, 'work');
+  assert.ok(late.watch(20000, 'idle'));
+  assert.ok(!late.watch(20000 + 61 * 1000, 'idle'));
+});
+
+test('dragged while it watches, it stays where it was put until the video ends', () => {
+  const one = { areas: [areas[0]], full: [false], watching: { kind: 'video', screen: 0, since: 0 } };
+  const brain = createBrain({ rng: seeded(1) });
+  run(brain, one, 0, 5000);
+  const put = { x: 300, y: 200 };
+  brain.drop(put, 5000);
+  const there = run(brain, { ...one, home: put }, 5000, 15000);
+  assert.ok(there.every((f) => f.x === put.x && f.y === put.y));
+  // With one screen also over a fullscreen video.
+  const full = run(brain, { ...one, home: put, full: [true] }, 15000, 20000);
+  assert.deepStrictEqual([full.at(-1).x, full.at(-1).y], [put.x, put.y]);
+  run(brain, { ...one, home, watching: null }, 20000, 30000);
+  const next = run(brain, { ...one, home }, 30000, 40000).at(-1);
+  assert.strictEqual(next.x, areas[0].width - size.width - 40); // a new video: the corner again
+});
+
+test('with two screens a fullscreen video still sends it off the screen it was dragged onto', () => {
+  const watching = { kind: 'video', screen: 0, since: 0 };
+  const brain = createBrain({ rng: seeded(1) });
+  run(brain, { watching, full: [true, false] }, 0, 5000);
+  brain.drop({ x: 700, y: 300 }, 5000);
+  assert.ok(run(brain, { watching, full: [true, false] }, 5000, 10000).at(-1).x < 0);
+});

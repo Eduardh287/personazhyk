@@ -125,3 +125,12 @@ test('no kit on a question, on managers or on the pet away from its laptop', () 
     assert.deepStrictEqual(petRects({ ...frame, kit }), petRects(frame), frame.scene);
   }
 });
+
+test('a film costume is worn up to and including its last day', () => {
+  const { costumeUntil, costumeAt } = require('../src/lib/themes');
+  const last = costumeUntil(new Date(2026, 11, 26));
+  assert.strictEqual(last, '2027-01-27');
+  assert.notStrictEqual(costumeAt(new Date(2027, 0, 27, 23, 59)), '');
+  assert.strictEqual(costumeAt(new Date(2027, 0, 28)), '');
+  assert.strictEqual(costumeUntil(new Date(2027, 0, 28)), '');
+});

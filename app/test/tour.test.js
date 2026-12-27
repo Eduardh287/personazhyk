@@ -105,3 +105,10 @@ test('a click counts as skipping only during the first bubble, and only it says 
     if (/клік/.test(note)) assert.match(note, /Після знайомства/);
   }
 });
+
+test('a jump in time in the middle interrupts it, it is not taken as seen', () => {
+  const tour = began();
+  tour.tick(START_AFTER, calm);
+  assert.strictEqual(tour.tick(START_AFTER + 3600000, calm), null);
+  assert.ok(!tour.running() && !tour.seen());
+});

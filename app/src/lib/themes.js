@@ -16,13 +16,28 @@ const FILMS = Object.freeze([
   Object.freeze({ from: '2026-12-17', days: 42, costume: 'warlord' }),
 ]);
 
-// The costume of this day, or ''. Of two films at once the newer wins.
-function costumeAt(date) {
-  const running = FILMS.filter(({ from, days }) => {
-    const [year, month, day] = from.split('-').map(Number);
-    return date >= new Date(year, month - 1, day) && date < new Date(year, month - 1, day + days);
-  });
-  return running.sort((a, b) => a.from.localeCompare(b.from)).at(-1)?.costume ?? '';
+// The midnight that many days after the day a film comes out.
+function dayOf(film, after) {
+  const [year, month, day] = film.from.split('-').map(Number);
+  return new Date(year, month - 1, day + after);
 }
 
-module.exports = { GAME_SCENES, FILMS, sceneFor, isGameScene, costumeAt };
+// The film in cinemas on this day. Of two at once the newer wins.
+function filmAt(date) {
+  const running = FILMS.filter((film) => date >= dayOf(film, 0) && date < dayOf(film, film.days));
+  return running.sort((a, b) => a.from.localeCompare(b.from)).at(-1);
+}
+
+// The costume of this day, or ''.
+const costumeAt = (date) => filmAt(date)?.costume ?? '';
+
+// The last day that costume is worn, as 'YYYY-MM-DD', or ''.
+function costumeUntil(date) {
+  const film = filmAt(date);
+  if (!film) return '';
+  const last = dayOf(film, film.days - 1);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${last.getFullYear()}-${two(last.getMonth() + 1)}-${two(last.getDate())}`;
+}
+
+module.exports = { GAME_SCENES, FILMS, sceneFor, isGameScene, costumeAt, costumeUntil };

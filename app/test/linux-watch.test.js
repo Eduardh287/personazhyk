@@ -144,18 +144,156 @@ test('missing tools switch off their part and are listed', async () => {
   assert.deepStrictEqual(watcher.status().tools, { xprop: null, xwininfo: null, 'dbus-send': null, gdbus: null });
 });
 
-test('a dead xprop -spy is started again a limited number of times', async () => {
+test('a dead xprop -spy is started again, at once a limited number of times', async (t) => {
   const children = [];
   const errors = [];
   const watcher = startLinuxWatch({
-    ...fakeSystem(['xprop']), delays: [1], interval: 1000, onReport() {}, onError: (m) => errors.push(m),
+    ...fakeSystem(['xprop']), delays: [1], slow: 100, interval: 1000, onReport() {}, onError: (m) => errors.push(m),
     spawnChild: () => children[children.push(fakeChild()) - 1],
   });
+  t.after(() => watcher.stop());
   children[0].emit('close', 1);
   await wait(30);
   children[1].emit('close', 1);
   await wait(30);
-  watcher.stop();
-  assert.deepStrictEqual([children.length, errors.length], [2, 2]);
+  assert.deepStrictEqual([children.length, errors.length], [2, 2]); // the quick tries are used up
+  await wait(150);
+  assert.strictEqual(children.length, 3); // and it is still tried, later
   assert.match(watcher.status().lastError, /xprop -spy/);
+});
+
+const spyOf = (t, options) => {
+  const children = [];
+  const errors = [];
+  const reports = [];
+  const watcher = startLinuxWatch({
+    delays: [1], slow: 5, interval: 10, onReport: (r) => reports.push(r), onError: (m) => errors.push(m),
+    spawnChild: () => children[children.push(fakeChild()) - 1], ...options,
+  });
+  t.after(() => watcher.stop());
+  const until = async (check) => {
+    for (let i = 0; i < 300 && !check(); i += 1) await wait(5);
+    assert.ok(check());
+  };
+  return { children, errors, reports, watcher, until };
+};
+
+test('a spy that keeps dying is tried on slowly, and said once', async (t) => {
+  const spy = spyOf(t, fakeSystem(['xprop']));
+  for (let i = 0; i < 5; i += 1) {
+    await spy.until(() => spy.children.length > i);
+    spy.children[i].emit('close', 1);
+  }
+  await spy.until(() => spy.children.length === 6);
+  assert.strictEqual(spy.errors.length, 2);
+  // One that tells something and dies at once is not news every time.
+  for (let i = 5; i < 8; i += 1) {
+    await spy.until(() => spy.children.length > i);
+    spy.children[i].stdout.write('_NET_CURRENT_DESKTOP(CARDINAL) = 0\n');
+    await wait(5);
+    spy.children[i].emit('close', 1);
+  }
+  assert.strictEqual(spy.errors.length, 2);
+});
+
+test('a spy that had run for long gets its quick tries back', async (t) => {
+  let time = 0;
+  const spy = spyOf(t, { ...fakeSystem(['xprop']), now: () => time, slow: 60000 });
+  spy.children[0].emit('close', 1);
+  await spy.until(() => spy.children.length === 2);
+  time += 11 * 60 * 1000;
+  spy.children[1].emit('close', 1);
+  await spy.until(() => spy.children.length === 3); // a quick one, not the slow one
+});
+
+test('with the spy dead the window in front is still the real one', async (t) => {
+  let front = '0x1';
+  const system = fakeSystem(['xprop', 'xwininfo']);
+  const run = async (file, args) => {
+    if (args[0] === '-root' && file === 'xprop') return `_NET_ACTIVE_WINDOW(WINDOW): window id # ${front}\n_NET_CLIENT_LIST_STACKING(WINDOW): window id # ${front}\n`;
+    if (file === 'xwininfo') return '  0x1 "a": ()  1920x1080+0+0  +0+0\n  0x2 "b": ()  500x500+0+0  +0+0';
+    return `_NET_WM_PID(CARDINAL) = ${args[1] === '0x1' ? 7 : 8}`;
+  };
+  const spy = spyOf(t, { ...system, run, exeOf: (pid) => `/usr/bin/p${pid}`, slow: 60000 });
+  spy.children[0].stdout.write('_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1\n_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x1\n');
+  await spy.until(() => spy.reports.at(-1)?.fg?.exe === '/usr/bin/p7');
+  spy.children[0].emit('close', 1);
+  await spy.until(() => spy.children.length === 2);
+  spy.children[1].emit('close', 1);
+  front = '0x2';
+  await spy.until(() => spy.reports.at(-1)?.fg?.exe === '/usr/bin/p8');
+});
+
+test('a scale Hyprland prints rounded still gives the real logical size', () => {
+  const { parseMonitors } = require('../src/lib/platform/hyprland');
+  const size = (width, height, scale, transform = 0) => {
+    const [monitor] = parseMonitors(JSON.stringify([{ id: 0, x: 0, y: 0, width, height, scale, transform }]));
+    return [monitor.bounds.width, monitor.bounds.height];
+  };
+  // Hyprland scales in steps of 1/120 and prints two decimals.
+  assert.deepStrictEqual(size(2560, 1440, 1.33), [1920, 1080]); // 4/3
+  assert.deepStrictEqual(size(3840, 2160, 1.67), [2304, 1296]); // 5/3
+  assert.deepStrictEqual(size(2256, 1504, 1.57), [1440, 960]); // 47/30
+  assert.deepStrictEqual(size(1920, 1200, 1.07), [1800, 1125]); // 16/15
+  assert.deepStrictEqual(size(2560, 1440, 1.33, 1), [1080, 1920]);
+  assert.deepStrictEqual(size(1920, 1080, 1.2), [1600, 900]);
+  assert.deepStrictEqual(size(1366, 768, 1), [1366, 768]);
+  // Nothing near the printed number gives whole sizes: it is taken as printed.
+  assert.deepStrictEqual(size(1366, 768, 1.37), [997, 561]);
+});
+
+const watchOnce = async ({ root, windows, env = { DISPLAY: ':0' }, monitors }) => {
+  const reports = [];
+  const spy = fakeChild();
+  const system = fakeSystem(['xprop', 'xwininfo']);
+  const run = async (file, args) => {
+    if (file === 'xwininfo') return windows.map((w) => `  ${w.id} "t": ()  ${w.width}x1080+0+0  +${w.x}+0`).join('\n');
+    return windows.find((w) => w.id === args[1]).props;
+  };
+  const watcher = startLinuxWatch({ ...system, env, run, monitors: () => monitors, spawnChild: () => spy, onReport: (r) => reports.push(r), interval: 1000 });
+  spy.stdout.write(root);
+  await wait(450);
+  watcher.stop();
+  return reports.at(-1);
+};
+
+const two = [{ x: 0, y: 0, width: 960, height: 1080 }, { x: 960, y: 0, width: 960, height: 1080 }];
+const state = (wm, ...atoms) => `WM_STATE(WM_STATE):\n\t\twindow state: ${wm}\n\t\ticon window: 0x0\n_NET_WM_STATE(ATOM) = ${atoms.join(', ')}\n`;
+const listed = '_NET_ACTIVE_WINDOW(WINDOW): window id # 0x1\n_NET_CLIENT_LIST_STACKING(WINDOW): window id # 0x1, 0x2\n_NET_CURRENT_DESKTOP(CARDINAL) = 0\n';
+const I3 = 'I3_SOCKET_PATH(UTF8_STRING) = "/run/i3.sock"\n';
+
+test('on i3 a fullscreen window in sight on the other monitor counts', async () => {
+  const windows = (wm) => [
+    { id: '0x1', x: 0, width: 500, props: `${state('Normal')}_NET_WM_DESKTOP(CARDINAL) = 0` },
+    { id: '0x2', x: 960, width: 960, props: `${state(wm, '_NET_WM_STATE_FULLSCREEN')}_NET_WM_DESKTOP(CARDINAL) = 1` },
+  ];
+  const full = async (root, wm) => (await watchOnce({ root, windows: windows(wm), monitors: two })).screens.map((s) => s.full);
+  assert.deepStrictEqual(await full(listed + I3, 'Normal'), [false, true]);
+  // On a workspace that is not shown: i3 withdraws it.
+  assert.deepStrictEqual(await full(listed + I3, 'Withdrawn'), [false, false]);
+  // Other window managers have one current desktop for all monitors.
+  assert.deepStrictEqual(await full(listed, 'Normal'), [false, false]);
+  assert.deepStrictEqual(await full(listed, 'Iconic'), [false, false]);
+});
+
+test('a tiled borderless window filling the monitor is not fullscreen', async () => {
+  const window = (...atoms) => [{ id: '0x1', x: 0, width: 1920, props: state('Normal', ...atoms) }];
+  const full = async (windows, extra, env) => (await watchOnce({ root: listed + extra, windows, env, monitors: [monitor] })).screens[0].full;
+  assert.strictEqual(await full(window(), I3), false);
+  assert.strictEqual(await full(window(), '', { DISPLAY: ':0', XDG_CURRENT_DESKTOP: 'bspwm' }), false);
+  assert.strictEqual(await full(window('_NET_WM_STATE_FULLSCREEN'), I3), true);
+  // A borderless game on an ordinary desktop.
+  assert.strictEqual(await full(window(), '', { DISPLAY: ':0', XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' }), true);
+});
+
+test('on Hyprland the fullscreen flag decides for tiled windows', () => {
+  const { parseClients, watchedWindows } = require('../src/lib/platform/hyprland');
+  const full = (floating, fullscreen) => {
+    const client = { address: '0x1', pid: 5, at: [0, 0], size: [1920, 1080], workspace: { id: 1, name: '1' }, floating, fullscreen, focusHistoryID: 0 };
+    const seen = watchedWindows(parseClients(JSON.stringify([client]), 99), [{ workspaces: [{ address: null, id: 1, name: '1' }] }]);
+    return buildReport({ monitors: [monitor], windows: seen.windows, active: 1, ownPid: 99, exeOf: () => 'x' }).screens[0].full;
+  };
+  assert.strictEqual(full(false, 0), false);
+  assert.strictEqual(full(false, 2), true);
+  assert.strictEqual(full(true, 0), true); // a borderless game floats
 });

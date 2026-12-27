@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { createUpdater, run, unfinished } = require('../src/lib/update');
+const { createUpdater, run, unfinished, updating } = require('../src/lib/update');
 const { findGit } = require('../src/lib/programs');
 const { finish } = require('../src/finish-update');
 
@@ -80,6 +80,7 @@ test('an update left unfinished is seen from the files alone', async () => {
   const installed = (version, built = version) => {
     write(appDir, 'node_modules/electron/package.json', JSON.stringify({ version }));
     write(appDir, 'node_modules/electron/dist/version', built);
+    write(appDir, 'node_modules/electron/path.txt', 'electron');
   };
   assert.strictEqual(unfinished(appDir), false); // no lock file, nothing to compare with
   write(appDir, 'package-lock.json', lock('2.0.0'));
@@ -90,6 +91,8 @@ test('an update left unfinished is seen from the files alone', async () => {
   assert.strictEqual(unfinished(appDir), true); // Electron itself was not downloaded
   installed('2.0.0');
   assert.strictEqual(unfinished(appDir), false);
+  fs.rmSync(path.join(appDir, 'node_modules/electron/path.txt'));
+  assert.strictEqual(unfinished(appDir), true); // unpacking was cut short: install.js writes it last
   write(appDir, 'package-lock.json', JSON.stringify({
     packages: { '': {}, 'node_modules/other-system': { version: '1.0.0', optional: true } },
   }));
@@ -143,3 +146,253 @@ test('the finishing script waits for the pet, installs, and starts it again', as
   });
   assert.deepStrictEqual(steps, ['npm-cli.js', 'install.js', '--launcher']);
 });
+
+const BINARY = { win32: 'electron.exe', darwin: 'Electron.app/Contents/MacOS/Electron' }[process.platform] ?? 'electron';
+const PACKAGE = 'node_modules/electron';
+// An installed Electron 1.0.0 with the lock file asking for 2.0.0.
+function oldPet(name) {
+  const appDir = path.join(dir, name);
+  write(appDir, 'package-lock.json', lock('2.0.0'));
+  write(appDir, `${PACKAGE}/package.json`, '{"version":"1.0.0"}');
+  write(appDir, `${PACKAGE}/install.js`, '');
+  write(appDir, `${PACKAGE}/path.txt`, BINARY);
+  write(appDir, `${PACKAGE}/dist/version`, '1.0.0');
+  write(appDir, `${PACKAGE}/dist/${BINARY}`, 'old');
+  return appDir;
+}
+// The pet's binary as it is on disk now, or null: what a start would run at this moment.
+const pet = (appDir) => {
+  try {
+    return fs.readFileSync(path.join(appDir, PACKAGE, 'dist', BINARY), 'utf8');
+  } catch {
+    return null;
+  }
+};
+// npm puts a new package in the place of the old one.
+const npm = (appDir) => {
+  fs.rmSync(path.join(appDir, PACKAGE), { recursive: true, force: true });
+  write(appDir, `${PACKAGE}/package.json`, '{"version":"2.0.0"}');
+  write(appDir, `${PACKAGE}/install.js`, '');
+};
+// What install.js does, in the folder it was started from.
+const unpack = (folder, text = 'new') => {
+  write(folder, `dist/${BINARY}`, text);
+  write(folder, 'dist/version', '2.0.0');
+  write(folder, 'path.txt', BINARY);
+};
+async function finishing(appDir, run) {
+  const started = [];
+  await finish(1, appDir, `${appDir}.log`, {
+    node: 'C:\\n\\node.exe',
+    running: () => false,
+    run: (_file, args) => run(path.basename(args[0]), path.dirname(args[0])),
+    start: (file) => (started.push(fs.readFileSync(file, 'utf8')), { unref() {} }),
+  });
+  return started;
+}
+const offline = () => {
+  throw new Error('offline');
+};
+const good = (appDir) => (step, folder) => (step === 'install.js' ? unpack(folder) : npm(appDir));
+const spares = (appDir) => fs.readdirSync(appDir).filter((name) => name.startsWith('.electron-old'));
+// Deleting what matches fails as with a locked file, after some of it has gone.
+function locked(t, part) {
+  const rm = fs.rmSync;
+  t.mock.method(fs, 'rmSync', (target, options) => {
+    if (!String(target).includes(part) || !fs.existsSync(target)) return rm(target, options);
+    rm(path.join(target, BINARY), { force: true });
+    throw Object.assign(new Error('EPERM: icudtl.dat'), { code: 'EPERM' });
+  });
+}
+
+test('a failed npm install leaves the old Electron, so the pet starts and offers to finish', async () => {
+  const appDir = oldPet('npm-fails');
+  const started = await finishing(appDir, () => {
+    fs.rmSync(path.join(appDir, PACKAGE), { recursive: true, force: true }); // npm removes before it fails
+    offline();
+  });
+  assert.deepStrictEqual(started, ['old']);
+  assert.strictEqual(unfinished(appDir), true);
+  assert.deepStrictEqual(spares(appDir), []);
+});
+
+test('the old Electron is in its place while the new one is downloaded', async () => {
+  const appDir = oldPet('works');
+  let during;
+  const started = await finishing(appDir, (step, folder) => {
+    if (step !== 'install.js') return npm(appDir);
+    during = [pet(appDir), unfinished(appDir)]; // a power cut here must leave a pet that starts
+    unpack(folder);
+  });
+  assert.deepStrictEqual(during, ['old', true]);
+  assert.deepStrictEqual(started, ['new']);
+  assert.strictEqual(unfinished(appDir), false);
+  assert.deepStrictEqual(spares(appDir), []);
+  assert.ok(!fs.existsSync(path.join(appDir, 'node_modules/.electron-new')));
+});
+
+test('a half unpacked Electron never reaches the pet', async () => {
+  const appDir = oldPet('unpack-fails');
+  const started = await finishing(appDir, (step, folder) => {
+    if (step !== 'install.js') return npm(appDir);
+    write(folder, `dist/${BINARY}`, 'half');
+    write(folder, 'dist/version', '2.0.0');
+    offline();
+  });
+  assert.deepStrictEqual(started, ['old']);
+  assert.strictEqual(unfinished(appDir), true);
+});
+
+test('without path.txt the new Electron is not finished', async () => {
+  const appDir = oldPet('no-mark');
+  const started = await finishing(appDir, (step, folder) => {
+    if (step !== 'install.js') return npm(appDir);
+    write(folder, `dist/${BINARY}`, 'half');
+    write(folder, 'dist/version', '2.0.0');
+  });
+  assert.deepStrictEqual(started, ['old']);
+});
+
+test('a spare that cannot be deleted never takes the new Electron away', async (t) => {
+  const appDir = oldPet('locked');
+  locked(t, '.electron-old');
+  assert.deepStrictEqual(await finishing(appDir, good(appDir)), ['new']);
+  assert.deepStrictEqual(await finishing(appDir, good(appDir)), ['new']); // nor in the next run
+  assert.strictEqual(unfinished(appDir), false);
+});
+
+test('a leftover spare that cannot be deleted stays unused', async (t) => {
+  const appDir = oldPet('leftover');
+  fs.cpSync(path.join(appDir, PACKAGE, 'dist'), path.join(appDir, '.electron-old'), { recursive: true });
+  npm(appDir);
+  unpack(path.join(appDir, PACKAGE));
+  locked(t, '.electron-old');
+  assert.deepStrictEqual(await finishing(appDir, () => {}), ['new']);
+});
+
+test('a spare is copied whole or not at all, when it cannot be renamed', async (t) => {
+  const appDir = oldPet('no-rename');
+  t.mock.method(fs, 'renameSync', () => {
+    throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+  });
+  const cp = fs.cpSync;
+  t.mock.method(fs, 'cpSync', (from, to, options) => {
+    cp(from, to, options);
+    if (String(to).includes('.electron-old')) {
+      assert.match(String(to), /\.tmp$/); // never under its own name until it is whole
+      offline(); // stopped in the middle
+    }
+  });
+  assert.deepStrictEqual(await finishing(appDir, offline), ['old']);
+  assert.ok(!fs.existsSync(path.join(appDir, '.electron-old')));
+});
+
+test('what a run that was cut short left aside is used again', async () => {
+  const appDir = oldPet('cut');
+  fs.renameSync(path.join(appDir, PACKAGE, 'dist'), path.join(appDir, '.electron-old'));
+  assert.deepStrictEqual(await finishing(appDir, offline), ['old']);
+});
+
+test('after a merge a failed npm install still says what is left to do', async () => {
+  const { origin, clone } = pair();
+  commit(origin, 'app/package.json', '{}');
+  const exec = (file, args, cwd, timeout) => (file === 'node.exe' ? Promise.reject(new Error('offline')) : run(file, args, cwd, timeout));
+  const updater = createUpdater({ appDir: path.join(clone, 'app'), git, node: 'node.exe', exec });
+  await assert.rejects(updater.apply(await updater.check()), (err) => {
+    assert.match(err.message, /Завершити оновлення/);
+    assert.deepStrictEqual(err.pending, { finishOnRestart: true });
+    return true;
+  });
+});
+
+test('npm is not run when the installed packages are already what is asked for', async () => {
+  const { origin, clone, updater, calls } = pair();
+  write(clone, 'app/node_modules/electron/package.json', '{"version":"1.0.0"}');
+  write(clone, 'app/node_modules/electron/dist/version', '1.0.0');
+  write(clone, 'app/node_modules/electron/path.txt', 'electron');
+  commit(origin, 'app/package.json', '{"version":"9.9.9"}');
+  assert.deepStrictEqual(await updater.apply(await updater.check()), { finishOnRestart: false });
+  assert.deepStrictEqual(calls, []);
+});
+
+test('a folder git does not trust is not called "not a clone"', async () => {
+  const { clone } = pair();
+  const exec = () => Promise.reject(new Error("fatal: detected dubious ownership in repository at 'x'"));
+  await assert.rejects(createUpdater({ appDir: path.join(clone, 'app'), git, exec }).check(), (err) => {
+    assert.strictEqual(err.code, 'dubious');
+    assert.match(err.message, /safe\.directory/);
+    return true;
+  });
+});
+
+test('a leftover spare that cannot even be renamed is never put over a newer Electron', async (t) => {
+  const appDir = oldPet('stuck');
+  fs.cpSync(path.join(appDir, PACKAGE, 'dist'), path.join(appDir, '.electron-old'), { recursive: true });
+  npm(appDir);
+  unpack(path.join(appDir, PACKAGE));
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from.endsWith('.electron-old')) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    rename(from, to);
+  });
+  assert.deepStrictEqual(await finishing(appDir, good(appDir)), ['new']);
+});
+
+test('a second finishing run does nothing while the first one works', async () => {
+  const appDir = oldPet('twice');
+  write(appDir, '.electron-update.lock', '4242');
+  const steps = [];
+  await finish(1, appDir, `${appDir}.log`, { running: (pid) => pid === 4242, run: () => steps.push('run'), start: () => steps.push('start') });
+  assert.deepStrictEqual(steps, []);
+  assert.strictEqual(updating(appDir, (pid) => pid === 4242), true);
+  assert.strictEqual(updating(appDir, () => false), false); // left by a run that is gone
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  fs.utimesSync(path.join(appDir, '.electron-update.lock'), old, old);
+  assert.strictEqual(updating(appDir, () => true), false); // its number is another program's by now
+});
+
+test('the lock is there while a run works and gone when the pet starts', async () => {
+  const appDir = oldPet('lock');
+  const file = path.join(appDir, '.electron-update.lock');
+  const seen = [];
+  await finish(1, appDir, `${appDir}.log`, {
+    node: 'C:\\n\\node.exe',
+    running: () => false,
+    run: (_file, args) => (seen.push(fs.existsSync(file)), path.basename(args[0]) === 'install.js' ? unpack(path.dirname(args[0])) : npm(appDir)),
+    start: () => (seen.push(fs.existsSync(file)), { unref() {} }),
+  });
+  assert.deepStrictEqual(seen, [true, true, false]);
+});
+
+test('what earlier runs could not delete is cleared at the start of one', async () => {
+  const appDir = oldPet('leftovers');
+  const left = ['.electron-old.tmp/x', '.electron-old-gone-1/x', 'node_modules/.electron-new-gone-1/x'];
+  for (const name of left) write(appDir, name, '');
+  await finishing(appDir, offline);
+  for (const name of left) assert.ok(!fs.existsSync(path.join(appDir, path.dirname(name))), name);
+});
+
+test('a folder that is busy for a moment is still deleted', async (t) => {
+  const appDir = oldPet('moment');
+  const rename = fs.renameSync;
+  let busy = 2;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to.includes('-gone-') && busy-- > 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    rename(from, to);
+  });
+  await finishing(appDir, good(appDir));
+  assert.deepStrictEqual(spares(appDir), []);
+});
+
+for (const [what, method] of [['written', 'writeFileSync'], ['deleted', 'rmSync'], ['written, nor the log', 'appendFileSync']]) {
+  test(`the pet starts although the lock cannot be ${what}`, async (t) => {
+    const appDir = oldPet(`no-lock-${method}`);
+    const real = fs[method];
+    t.mock.method(fs, method, (target, ...rest) => {
+      const lockToo = method === 'appendFileSync';
+      if (String(target).endsWith(lockToo ? '.log' : '.electron-update.lock')) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+      return real(target, ...rest);
+    });
+    assert.deepStrictEqual(await finishing(appDir, good(appDir)), ['new']);
+  });
+}

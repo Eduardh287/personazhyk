@@ -9,6 +9,7 @@ const SHOWN = 50;
 
 const MESSAGES = {
   'no-git': 'Не знайдено git. Встановіть Git for Windows.',
+  dubious: 'Git не довіряє цій теці, бо її власник — інший користувач. Якщо це ваша копія, виконайте в терміналі й спробуйте знову:',
   'no-repo': 'Ця тека не є git-клоном проєкту, тому оновити звідси не можна.',
   'no-origin': 'У репозиторію немає origin, тому нема звідки оновлюватись.',
   detached: 'Репозиторій не на гілці (detached HEAD). Оновіть вручну.',
@@ -17,6 +18,7 @@ const MESSAGES = {
   diverged: 'Історія розійшлася: є і ваші коміти, і нові в origin. Оновіть вручну.',
   stale: 'Репозиторій змінився після перевірки. Натисніть «Перевірити оновлення» ще раз.',
   'no-node': 'Не знайдено Node.js (node.exe), тому пакети встановити не можна.',
+  updating: 'Оновлення ще завантажується. Зачекайте кілька хвилин і спробуйте знову.',
   archive: 'Ця копія встановлена з архіву, а не через git. Щоб оновити, розпакуйте новий архів замість старої теки.',
 };
 
@@ -63,12 +65,37 @@ function unfinished(appDir) {
     if (!key.startsWith('node_modules/') || !version) return false;
     try {
       if (JSON.parse(read(key, 'package.json')).version !== version) return true;
+      if (key !== 'node_modules/electron') return false;
+      read(key, 'path.txt'); // install.js writes it last: without it the unpacking was cut short
       // The Electron package can be new while the program it downloads is still the old one.
-      return key === 'node_modules/electron' && read(key, 'dist', 'version').trim().replace(/^v/, '') !== version;
+      return read(key, 'dist', 'version').trim().replace(/^v/, '') !== version;
     } catch {
       return !optional && !peer;
     }
   });
+}
+
+const LOCK = '.electron-update.lock'; // holds the number of the finishing run at work
+const LOCK_OLD = 60 * 60 * 1000; // longer than a run can take: the number is another program's by now
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Is another finishing run at work in this folder?
+function updating(appDir, running = alive) {
+  const lock = path.join(appDir, LOCK);
+  try {
+    const pid = Number(fs.readFileSync(lock, 'utf8'));
+    return pid > 0 && pid !== process.pid && Date.now() - fs.statSync(lock).mtimeMs < LOCK_OLD && running(pid);
+  } catch {
+    return false;
+  }
 }
 
 // appDir: the app folder. The repository must be the one that holds it at <root>/app.
@@ -82,7 +109,13 @@ function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run 
     // tools/pack-linux.js writes build-info.json; a clone has none.
     if (fs.existsSync(path.join(appDir, 'build-info.json')) && !fs.existsSync(path.join(root, '.git'))) throw new Refusal('archive');
     if (!git) throw new Refusal('no-git');
-    const top = await quiet('rev-parse', '--show-toplevel');
+    const top = await g('rev-parse', '--show-toplevel').then((out) => out.trim(), (err) => {
+      // Not changed for the user: trusting a folder is theirs to decide.
+      if (/dubious ownership|safe\.directory/.test(err.message)) {
+        throw new Refusal('dubious', `git config --global --add safe.directory "${root.replace(/\\/g, '/')}"`);
+      }
+      return null;
+    });
     const real = (p) => fs.realpathSync.native(p).toLowerCase();
     if (!top || real(top) !== real(root)) throw new Refusal('no-repo');
     if (!(await quiet('remote', 'get-url', 'origin'))) throw new Refusal('no-origin');
@@ -141,11 +174,16 @@ function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run 
     }
     // A new Electron cannot be unpacked over the running one: that is finished after quitting.
     if (found.electron) return { finishOnRestart: true };
-    if (found.packages) {
+    // Nothing to install when, say, only the version number changed.
+    if (found.packages && unfinished(appDir)) {
       try {
         await exec(node, [npmCli(node), 'install', '--no-audit', '--no-fund'], appDir, 600000);
       } catch (err) {
-        throw new Refusal('Код оновлено, але npm install не вдався. Натисніть «Завершити оновлення» або виконайте його вручну в теці app.', err.message);
+        const left = unfinished(appDir);
+        const next = left ? 'Натисніть «Завершити оновлення» або виконайте його вручну в теці app.' : 'Натисніть «Перезапустити».';
+        const failed = new Refusal(`Код оновлено, але npm install не вдався. ${next}`, err.message);
+        failed.pending = { finishOnRestart: left }; // the code is new: it must still be told
+        throw failed;
       }
     }
     return { finishOnRestart: false };
@@ -154,4 +192,4 @@ function createUpdater({ appDir, git = findGit(), node = findNode(), exec = run 
   return { check, apply };
 }
 
-module.exports = { MESSAGES, createUpdater, electronVersion, flagged, run, unfinished };
+module.exports = { LOCK, MESSAGES, alive, createUpdater, electronVersion, flagged, run, unfinished, updating };

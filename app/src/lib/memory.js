@@ -13,7 +13,7 @@ const TEST_AGAIN = 5 * MINUTE; // the same result's scene
 const LIMIT_NEWS = 30 * MINUTE;
 const MOOD_AGAIN = 90 * MINUTE;
 const WEATHER_AGAIN = 2 * HOUR;
-const RETRY = 30 * MINUTE; // after a summary that was cut short
+const RETRY = 30 * MINUTE; // after a summary or a new level that was cut short
 const SUMMARY_HOURS = [20, 23];
 
 // Mood: 0..100. It drifts back to ORDINARY, half of the way every HALF.
@@ -181,6 +181,18 @@ function createMemory({ state = NEW_MEMORY } = {}) {
     if (name === 'SessionEnd') folders.delete(id);
   }
 
+  // The computer slept: that was neither part of a turn nor made a test result old.
+  function slept(ms) {
+    for (const [id, at] of turns) turns.set(id, at + ms);
+    if (news) news = { ...news, at: news.at + ms };
+  }
+
+  // The clock was set back: the remembered times go back with it.
+  function shift(by) {
+    slept(by);
+    if (limited !== null) limited += by;
+  }
+
   // The user stroked, fed or played with it.
   function care(what, now) {
     if (now - (cared.get(what) ?? -Infinity) < CARE_AGAIN) return;
@@ -197,7 +209,7 @@ function createMemory({ state = NEW_MEMORY } = {}) {
     if (working) return fresh;
     if (limited !== null && now - limited < LIMIT_NEWS) return 'nobattery';
     if (fresh) return fresh;
-    if (levelOf(kept.xp) > kept.level) return 'levelup';
+    if (levelOf(kept.xp) > kept.level && ago('levelup', now) >= RETRY) return 'levelup';
     if (now - last < APART) return null;
     const date = new Date(now);
     const hour = date.getHours();
@@ -229,12 +241,12 @@ function createMemory({ state = NEW_MEMORY } = {}) {
     shownAt.set(name, now);
     if (name === news?.name) news = null;
     if (name === 'nobattery') limited = null;
-    if (name === 'levelup') change({ level: levelOf(kept.xp) });
   }
 
   // Shown to the end, nothing cut it short.
   function done(name, now) {
     if (name === 'summary') change({ summed: dayOf(new Date(now)) });
+    if (name === 'levelup') change({ level: levelOf(kept.xp) });
   }
 
   // For the settings window.
@@ -249,7 +261,7 @@ function createMemory({ state = NEW_MEMORY } = {}) {
     };
   }
 
-  return { event, care, due, shown, done, summary, state: () => kept };
+  return { event, slept, shift, care, due, shown, done, summary, state: () => kept };
 }
 
 module.exports = { SCENES, ITEMS, SLOTS, LEVELS, NO_OUTFIT, NEW_MEMORY, checkMemory, checkOutfit, createMemory, fits, itemOpen, levelOf, summaryNote };

@@ -3,21 +3,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { EVENTS } = require('../cloud-send');
+const { EVENTS, AGENT_EVENTS } = require('../cloud-send');
 
 const COMMAND = '[ "$CLAUDE_CODE_REMOTE" = "true" ] || exit 0; node "${CLAUDE_PLUGIN_ROOT}/hooks/send.js" || exit 0';
 
 function pluginFiles(channel) {
   const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
   const hooks = [{ type: 'command', command: COMMAND, timeout: 9 }];
-  // After a tool only the answered question matters.
-  const handler = (event) => [{ ...(event === 'PostToolUse' ? { matcher: 'AskUserQuestion' } : {}), hooks }];
+  // After a tool only the answered question matters; any tool may have been asked about.
+  const handler = () => [{ hooks }];
   return {
     '.claude-plugin/plugin.json': json({
-      name: 'zhuchok-hmara', version: '1.0.0',
+      name: 'zhuchok-hmara', version: '1.2.0',
       description: 'Tells the desktop pet (Personazhyk) that a cloud session works or has finished.',
     }),
-    'hooks/hooks.json': json({ hooks: Object.fromEntries(EVENTS.map((event) => [event, handler(event)])) }),
+    'hooks/hooks.json': json({ hooks: Object.fromEntries([...EVENTS, 'PostToolUseFailure', ...AGENT_EVENTS].map((event) => [event, handler(event)])) }),
     'hooks/send.js': fs.readFileSync(path.join(__dirname, '..', 'cloud-send.js'), 'utf8'),
     'channel.json': json({ channel }),
   };

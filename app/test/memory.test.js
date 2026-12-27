@@ -42,6 +42,7 @@ test('levels come with tasks, are celebrated once and unlock things', () => {
   assert.strictEqual(due(m, at(1, 11)), 'levelup');
   assert.strictEqual(m.due(at(1, 11), { present: () => true }).note, 'Рівень 2!');
   m.shown('levelup', at(1, 11));
+  m.done('levelup', at(1, 11));
   assert.strictEqual(due(m, at(1, 13)), null);
   const things = m.summary(at(1, 13)).items.filter((item) => item.open).map((item) => item.id);
   assert.deepStrictEqual(things, ['bow', 'scarf']);
@@ -157,4 +158,23 @@ test('the evening summary counts finished tasks per project, shortly', () => {
   m.event({ hook_event_name: 'UserPromptSubmit', session_id: 'n' }, start + 24 * 3600000);
   m.event({ hook_event_name: 'Stop', session_id: 'n' }, start + 24 * 3600000 + 20000);
   assert.deepStrictEqual(m.state().projects, {}); // a new day
+});
+
+test('a new level cut short is shown again later, not at once', () => {
+  const m = createMemory();
+  for (let i = 0; i < 5; i++) task(m, at(1, 10, i * 2));
+  m.shown('levelup', at(1, 11));
+  assert.notStrictEqual(due(m, at(1, 11, 1)), 'levelup');
+  assert.strictEqual(due(m, at(1, 11, 31)), 'levelup');
+});
+
+test('a turn does not grow by the sleep of the computer, nor does its test result grow old', () => {
+  const m = createMemory();
+  const hours = 3 * 60 * 60 * 1000;
+  event(m, 'UserPromptSubmit', at(1, 10));
+  event(m, 'PostToolUse', at(1, 10), { tests: 'passed' });
+  m.slept(hours);
+  assert.strictEqual(due(m, at(1, 10) + hours + 1000), 'testpass');
+  event(m, 'Stop', at(1, 10) + hours + 1000);
+  assert.strictEqual(m.state().tasks, 0);
 });

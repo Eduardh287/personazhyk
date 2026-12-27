@@ -12,6 +12,7 @@ const { buildReport } = require('./linux-watch');
 
 const RETRY = [5000, 30000, 120000];
 const STABLE = 10 * 60 * 1000;
+const SLOW = 3 * 60 * 1000; // once the tries are used up, it is still tried now and then
 const SILENT = 30000; // no line for this long: the script hangs
 const NOTCH = 40; // a fullscreen window may start below the camera housing
 const MENU_BAR = 24; // its window layer
@@ -22,6 +23,7 @@ const ALIASES = [
   [/visual studio code/, 'code'], [/^intellij idea/, 'idea'], [/^android studio/, 'studio'], [/^sublime text/, 'sublime_text'],
   [/^zoom\.us$/, 'zoom'], [/^(msteams|microsoft teams)/, 'teams'], [/^microsoft word$/, 'winword'],
   [/^microsoft powerpoint$/, 'powerpnt'], [/^adobe photoshop/, 'photoshop'],
+  [/^libreoffice/, 'soffice.bin'], [/^pycharm/, 'pycharm'],
 ];
 const BROWSERS = /chrome|chromium|safari|webkit|firefox|edge|brave|opera|vivaldi|^arc\b|yandex/;
 const PLAYERS = /^(vlc|iina|quicktime player|mpv|tv|infuse|plex|movist)\b/;
@@ -88,7 +90,7 @@ const assertions = () => new Promise((resolve, reject) => {
 // Returns { stop, status }, as the other watchers do.
 function startMacWatch({
   onReport, onError = () => {}, monitors, ownPid = process.pid, spawnChild = spawn, pmset = assertions,
-  delays = RETRY, silent = SILENT,
+  delays = RETRY, slow = SLOW, silent = SILENT,
 }) {
   const script = fs.readFileSync(path.join(__dirname, 'mac-windows.js'), 'utf8');
   const counts = { windows: 0, players: 0, reports: 0 };
@@ -96,6 +98,8 @@ function startMacWatch({
   let lastError = null;
   let stopped = false;
   let tries = 0;
+  let told = null; // what was said last
+  let reported = false; // a report is out that nothing has taken back
   let timer = null;
   let watchdog = null;
   let child = null;
@@ -106,7 +110,8 @@ function startMacWatch({
     lastError = `${what}: ${String(err?.message ?? err).split('\n')[0]}`.slice(0, 200);
   };
 
-  async function take(line) {
+  // failed(): has the script that printed the line died since?
+  async function take(line, failed) {
     let data;
     try {
       data = JSON.parse(line);
@@ -119,7 +124,7 @@ function startMacWatch({
     } catch (err) {
       note('pmset', err);
     }
-    if (stopped) return;
+    if (stopped || failed()) return; // nothing would take such a report back before the next try
     try {
       const report = macReport({
         monitors: monitors().map((d) => d.bounds), windows: data.windows, paths: data.paths, media, ownPid, seen,
@@ -129,6 +134,7 @@ function startMacWatch({
       const text = JSON.stringify(report);
       if (text !== last) {
         last = text;
+        reported = true;
         counts.reports += 1;
         onReport(report);
       }
@@ -142,6 +148,7 @@ function startMacWatch({
   function run() {
     const startedAt = Date.now();
     let dead = false;
+    let failed = false; // dead, and not because it had done its rounds
     let errors = '';
     let pending = '';
     const end = (code, message) => {
@@ -153,11 +160,19 @@ function startMacWatch({
         timer = setTimeout(run, 100);
         return;
       }
+      failed = true;
       if (Date.now() - startedAt >= STABLE) tries = 0;
-      if (tries < delays.length) timer = setTimeout(run, delays[tries++]);
+      const repeat = tries > delays.length && message === told; // a slow try, failing as before
+      timer = setTimeout(run, delays[tries] ?? slow);
+      tries += 1;
       note('osascript', message);
-      last = ''; // the pet forgets its report on an error: send the next one even if unchanged
-      onError(`watcher: ${message}`);
+      told = message;
+      const out = reported;
+      reported = false;
+      if (repeat && !out) return;
+      last = ''; // the pet forgets its report: send the next one even if unchanged
+      if (repeat) onReport(null); // not news, but what it told no longer holds
+      else onError(`watcher: ${message}`);
     };
     const alive = () => {
       clearTimeout(watchdog);
@@ -178,7 +193,7 @@ function startMacWatch({
       alive();
       const parts = (pending + chunk).split('\n');
       pending = parts.pop();
-      for (const line of parts) lines = lines.then(() => take(line));
+      for (const line of parts) lines = lines.then(() => take(line, () => failed));
     });
     child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-500); });
     child.on('error', (err) => end(null, err.message));

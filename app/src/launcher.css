@@ -65,7 +65,12 @@ select { font: inherit; color: inherit; padding: 6px 8px; border: 1px solid var(
 .range button, .hours > button { padding: 2px 9px; }
 ul { margin: 0; padding-left: 18px; user-select: text; overflow-wrap: anywhere; }
 li.flagged { font-weight: 600; }
-#message { min-height: 20px; margin: 16px 0 0; overflow-wrap: anywhere; user-select: text; }
+/* What came of a request is last in the page: it stays at the bottom of the window while scrolled. */
+#message { position: sticky; bottom: -20px; min-height: 20px; margin: 16px -28px -20px; padding: 8px 28px; background: var(--bg); border-top: 1px solid var(--line); max-height: 40vh; overflow: auto; overflow-wrap: anywhere; user-select: text; }
+/* A control reached by keyboard is scrolled clear of the message, which lies over the bottom. */
+main:has(#message:not(:empty)) { scroll-padding-bottom: 40vh; }
+/* Empty, it takes no room, but stays a live region for screen readers. */
+#message:empty { min-height: 0; margin: 0; padding: 0; border: 0; }
 #message.error { color: #D9480F; }
 /* "Про систему" must fit on one screenshot. */
 #about { font-size: 12px; line-height: 1.35; user-select: text; overflow-wrap: anywhere; }

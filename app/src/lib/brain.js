@@ -1,6 +1,7 @@
 // Decides, moment by moment, where the pet is, what it shows and whether it is visible.
 // Pure: time, screens and chance come in from outside.
 const motion = require('./motion');
+const { clampPosition } = require('./position');
 const { placement, corner, watchScene } = require('./director');
 const activities = require('./activities');
 const { stillThere } = require('./ledges');
@@ -17,6 +18,7 @@ const LETTER_AFTER = 2 * 60 * 1000; // waiting for the user's answer
 const ENERGY_AFTER = 60 * 60 * 1000; // working without a break
 const CATCH_EVERY = 5 * 60 * 1000;
 const CATCH_REACH = 70; // px from the pet's home box
+const STALE = 60 * 1000; // a celebration that could not be shown for this long is dropped
 
 // What the mouse gets out of it: [scene, ms, words over the pet].
 const REACTIONS = {
@@ -69,8 +71,9 @@ function createBrain({ rng = Math.random } = {}) {
   let nextActivity = null;
   let nextDance = 0;
   let workSince = null;
-  let celebrate = false;
+  let celebrate = null; // since when a celebration waits to be shown
   let greeted = false;
+  let busy = false; // Claude was at work or asking
   let askSince = null;
   let wasNear = false;
   let nextCatch = 0;
@@ -86,6 +89,7 @@ function createBrain({ rng = Math.random } = {}) {
   let lastClick = -Infinity;
   let meals = []; // when it was last fed
   let tight = false; // the last tick was in compact mode
+  let pinned = null; // where the user put it while watching: it stays there until that ends
   let trait = activities.CHARACTERS.normal; // of the character in the settings, as last told
 
   const later = (now) => now + (PAUSE[0] + rng() * (PAUSE[1] - PAUSE[0])) * trait.pause;
@@ -97,11 +101,33 @@ function createBrain({ rng = Math.random } = {}) {
   // The user put the pet somewhere: that wins over anything it was doing.
   function drop(to, now) {
     pos = { ...to };
+    pinned = last.watching ? { ...to } : null;
     plan = null;
     nextActivity = later(now);
     wasNear = true; // the cursor that dragged it is still there
     noFishing ||= fishingNow;
     forget();
+  }
+
+  // The computer slept: that was neither work nor waiting.
+  function slept(ms) {
+    if (workSince !== null) workSince += ms;
+    if (askSince !== null) askSince += ms;
+  }
+
+  // The clock was set back: every remembered time goes back with it, or it would lie ahead.
+  function shift(by) {
+    slept(by);
+    if (nextActivity !== null) nextActivity += by;
+    nextDance += by;
+    nextCatch += by;
+    quietUntil += by;
+    lastClick += by;
+    meals = meals.map((at) => at + by);
+    if (celebrate !== null) celebrate += by;
+    if (plan) plan.start += by;
+    if (act) act.start += by;
+    if (game) Object.assign(game, { until: game.until + by, start: game.start + by, held: game.held + by });
   }
 
   // Ends what the mouse set off.
@@ -226,17 +252,20 @@ function createBrain({ rng = Math.random } = {}) {
   }
 
   // Keeps count of Claude's work. Returns whether a celebration of it is still to be shown. Also
-  // called while something else holds the pet (the tour), so that the work is not missed.
-  function watch(now, claude) {
+  // called while something else holds the pet (the tour, «Не турбувати», a stop), so that the work is
+  // neither missed nor taken for still going on. ended: the work ended with Stop, not by an
+  // interrupt, an error, a closed or a forgotten session.
+  function watch(now, claude, ended = true) {
     if (claude === 'work') workSince ??= now;
     else if (claude === 'idle') {
-      if (workSince !== null && now - workSince >= WORTH_CELEBRATING) celebrate = true;
+      if (workSince !== null && ended && now - workSince >= WORTH_CELEBRATING) celebrate = now;
       workSince = null;
     }
-    return celebrate;
+    if (celebrate !== null && now - celebrate > STALE) celebrate = null;
+    return celebrate !== null;
   }
 
-  // input: { now, claude, idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen,
+  // input: { now, claude, ended (see watch), idle, watching, full, ledges, music, areas, home, size, calm, hideOnFullscreen,
   // preview, reaction }, where preview is the scene the user asked to see, or null, and reaction is
   // { name, ms, note, wakes, atWork } of reactions.js, family.js or memory.js, or null. The frame's
   // started names the one that began, done the one that has just been shown to the end.
@@ -262,9 +291,12 @@ function createBrain({ rng = Math.random } = {}) {
     last = { calm, watching: Boolean(watching), full, areas, size };
     nextActivity ??= later(now);
 
-    watch(now, claude);
+    watch(now, claude, input.ended);
+    // What it does by itself counts from the moment it is free: no dashing off right after an answer.
+    if (claude === 'idle' && busy && now >= nextActivity) nextActivity = later(now);
+    busy = claude !== 'idle';
     // A turn the rate limit stopped is nothing to celebrate. Small, it shows a mark instead.
-    if (input.reaction?.name === 'nobattery' || compact) celebrate = false;
+    if (input.reaction?.name === 'nobattery' || compact) celebrate = null;
     if (claude === 'ask') askSince ??= now;
     else askSince = null;
     asking = claude === 'ask';
@@ -279,6 +311,13 @@ function createBrain({ rng = Math.random } = {}) {
     let spot = place.screen === homeScreen && (place.mode === 'home' || place.mode === 'away')
       ? home
       : corner(areas[place.screen], size, watching && areas[watching.screen]);
+
+    // Dragging wins over the corner and the other screen. Only with two screens or more something
+    // fullscreen under it still sends the pet away.
+    if (!watching) pinned = null;
+    else if (pinned && place.mode !== 'hidden' && (areas.length === 1 || !full[motion.areaIndex(pinned, size, areas)])) {
+      spot = clampPosition(pinned, size, areas);
+    }
 
     // Fishing is done from the nearer side edge of the screen. It moves the window, so not in calm mode.
     if (idle !== 'fish') noFishing = false;
@@ -434,8 +473,8 @@ function createBrain({ rng = Math.random } = {}) {
         }
       } else if (!greeted && category === 'calm' && !compact) {
         start(now, [motion.stay('wave', pos, 2500)], { category, spot });
-      } else if (celebrate && category !== 'claude' && category !== 'preview') {
-        celebrate = false;
+      } else if (celebrate !== null && category !== 'claude' && category !== 'preview') {
+        celebrate = null;
         start(now, [motion.stay('celebrate', pos, 3000)], { category, spot });
       } else if (reaction) {
         started = reaction.name;
@@ -484,7 +523,7 @@ function createBrain({ rng = Math.random } = {}) {
     return { ...frame, small: frame.small ?? (tight && !(input.preview && input.claude !== 'ask')) };
   }
 
-  return { tick, watch, drop, forget, hush, stroke, click, feed, thrown, play, playing, quiet, cannot, caught, stopPlay };
+  return { tick, watch, slept, shift, drop, forget, hush, stroke, click, feed, thrown, play, playing, quiet, cannot, caught, stopPlay };
 }
 
 module.exports = { createBrain, isNear };

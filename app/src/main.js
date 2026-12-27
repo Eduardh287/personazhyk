@@ -105,6 +105,15 @@ let petCloud = false; // the pet's own session runs in the cloud
 let tray;
 let settings;
 let settingsFile;
+let settingsNotice = ''; // what happened to the file at start, for the settings window
+let unsaved = false; // the last save failed
+let restarting = false; // settings that could not be read at start are in: nothing is saved over them
+let afterSave; // what is left to tell once a save has worked, see loadSettings
+let quitting = false;
+const RESTARTED = '--settings-restarted'; // this start was made for the settings: no second one
+const restarted = process.argv.includes(RESTARTED);
+let saveTimer = null;
+let saveWait = 0;
 let scheduleFile;
 let gamesFile;
 let watcher = null;
@@ -162,18 +171,51 @@ function logError(message) {
   }
 }
 
+const SAVE_AGAIN = 5000; // doubled after each failure
+const SAVE_AGAIN_MOST = 5 * 60 * 1000;
+
 function save() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (restarting) return false;
   try {
-    saveSettings(settingsFile, settings);
+    // Much simpler and safer than handing late data to every part that was made from the old.
+    const late = saveSettings(settingsFile, settings, logError);
+    saveWait = 0;
+    const told = settingsNotice;
+    settingsNotice = afterSave ?? settingsNotice;
+    if (late) {
+      restarting = true;
+      if (restarted) {
+        settingsNotice = 'Налаштування нарешті прочитано. Щоб вони запрацювали, вийдіть із жучка й запустіть його знову: доти зміни не зберігаються.';
+      } else if (!quitting) { // somebody who quits must not see it come back
+        app.relaunch({ args: [...process.argv.slice(1), RESTARTED] });
+        app.quit();
+      }
+    }
+    if (unsaved || told !== settingsNotice) {
+      unsaved = false;
+      launcher?.changed();
+    }
     return true;
   } catch (err) {
     logError(`cannot save settings: ${err.message}`);
+    unsaved = true;
+    saveWait = Math.min(saveWait * 2 || SAVE_AGAIN, SAVE_AGAIN_MOST);
+    saveTimer = setTimeout(save, saveWait);
+    launcher?.changed();
     return false;
   }
 }
 
+const settingsWarning = () => [settingsNotice,
+  unsaved && 'Не вдалося зберегти налаштування. Жучок спробує ще раз трохи згодом.'].filter(Boolean).join(' ');
+
 // How far right of the middle of its window the pet itself is drawn.
 const offCentre = () => (PET_RIGHT[scene] ?? 0) * CELL * (flip ? -1 : 1); // negative: left of it
+
+// How wide the desks must keep clear of the pet: its scene, and the box of an update beside it.
+const widthBeside = (name) => gridOf({ scene: name, box: boxShown }).w * CELL;
 
 // The size of the current picture.
 function frameSize() {
@@ -194,12 +236,25 @@ const clouded = () => (tourStep ? Boolean(tourStep.cloud)
   : scene !== 'alert' && (small ? cloudBusy : petCloud && CLOUD_SCENES.has(scene)));
 const cloudHeight = () => (small ? Math.ceil(CLOUD_HEIGHT * SMALL_CELL / CELL) : CLOUD_HEIGHT);
 
+// The room a line over the pet takes, in px: 8 a character, more for a line of mostly wide letters or
+// emoji, which would be cut off. The page cannot be asked: the window is sized before it draws.
+const WIDTHS = [
+  [/\p{Extended_Pictographic}|\p{Regional_Indicator}/u, 16],
+  [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\uFF01-\uFF60]|[MWmwШЩЖЮФЫшщжюфы@%&—…]/u, 12],
+  [/\p{Lu}/u, 9],
+];
+const characters = new Intl.Segmenter(); // an emoji of several code points is one picture
+function textWidth(line) {
+  const each = [...characters.segment(line)].map(({ segment }) => WIDTHS.find(([kind]) => kind.test(segment))?.[1] ?? 7);
+  return Math.max([...line].length * 8, each.reduce((sum, width) => sum + width, 0));
+}
+
 function padding() {
   // The name goes above the cloud.
   const over = clouded() ? Math.max(0, cloudHeight() + 2 - frameSize().height) : 0;
   if (!tag()) return { top: over, side: 0 };
   const lines = tag().split('\n'); // the tour's bubbles have two
-  const wide = Math.min(Math.max(...lines.map((line) => [...line].length)) * 8 + 12, narrow() ? TAG_MAX : Infinity);
+  const wide = Math.min(Math.max(...lines.map(textWidth)) + 12, narrow() ? TAG_MAX : Infinity);
   return { top: over + LABEL_ROW + (lines.length - 1) * LINE_HEIGHT, side: Math.max(0, Math.ceil(Math.abs(offCentre()) + (wide - frameSize().width) / 2)) };
 }
 
@@ -360,9 +415,9 @@ async function showNews() {
 }
 
 // The «?» was clicked: to where that session asks.
-async function openAsking() {
-  if (!askingId || asleep) return;
-  const said = await openSession(tracker.origin(askingId), {
+async function openAsking(id) {
+  if (!id || asleep) return;
+  const said = await openSession(tracker.origin(id), {
     open: (link) => shell.openExternal(link),
     focus: (pid) => focusWindow(pid, { tempDir: path.join(app.getPath('userData'), 'temp') }),
   });
@@ -430,6 +485,14 @@ function leaveTour() {
   brain.drop(homeSpot(), Date.now());
 }
 
+// While the pet is stopped its work counts go on, or an old end would be celebrated on its return
+// and new work taken for the old.
+function keepCount() {
+  const now = Date.now();
+  done.see(now, tracker.active(now));
+  brain.watch(now, tracker.state(now), done.ended());
+}
+
 // One step of the tour: the pet stands at its place and shows it. Nobody is beside it meanwhile.
 function showTour(step, now) {
   tourStep = step;
@@ -484,7 +547,7 @@ function replayTour() {
 // Is there a celebration to be shown: a holiday scene, one for finished work, or an occasional one?
 function celebrationDue(now, idle, claude) {
   if (HOLIDAY_SCENES.has(idle)) return true;
-  const finished = brain.watch(now, claude);
+  const finished = brain.watch(now, claude, done.ended());
   if (wanted) return false; // compact mode shows none of the rest
   if (finished) return true;
   if (claude !== 'work' && tracker.state(now) !== 'idle') return false; // the others wait for every session
@@ -494,11 +557,61 @@ function celebrationDue(now, idle, claude) {
   return occasional.some((due) => due && CELEBRATIONS.has(due.name));
 }
 
-// One step of the pet's life: ask the brain, apply the answer, come back when it says.
-// Waits while the pet is being dragged.
+const BEAT = 30 * 1000; // ms between two looks at the clock while nothing else looks
+const SLEPT = 3 * 60 * 1000; // a longer silence than this between two looks: the computer slept
+const SET_BACK = 5 * 1000; // less is the usual correction of a clock
+let looked = Date.now(); // the latest look at the clock
+let wokeAt = 0; // the latest waking from sleep
+
+// Timers stand still while the computer sleeps and the clock jumps. Every way in comes through here
+// first: what was waiting or working must not run out at waking, and a clock set back must not
+// freeze the pet or keep its things going for the size of the shift.
+function clock() {
+  const now = Date.now();
+  const by = now - looked;
+  looked = now;
+  if (by >= SLEPT) {
+    wokeAt = now;
+    tracker.shift(by);
+    brain.slept(by);
+    detector.slept(by);
+    memory?.slept(by);
+  } else if (by <= -SET_BACK) {
+    wokeAt = Math.min(wokeAt + by, now); // or cloud events would be dated ahead of the clock
+    for (const part of [tracker, brain, detector, front, clicks, transitions, done, helpers, memory]) part?.shift(by);
+    // What is left of an hour of «Не турбувати» stays the same.
+    if (settings?.dnd > 0) {
+      settings.dnd += by;
+      save();
+    }
+    if (preview) preview = { ...preview, until: preview.until + by };
+    if (hint) hint = { ...hint, until: hint.until + by };
+    desksAt += by;
+    files.at = 0;
+  }
+}
+
+const failures = new Set(); // messages of failed steps already in error.log
+
+// One step of the pet's life. A failed one must not stop the pet for good: it is noted once and the
+// next step is tried a little later.
 function refresh() {
+  try {
+    step();
+  } catch (err) {
+    if (!failures.has(err.message) && failures.size < 20) logError(`a step of the pet failed: ${err.stack ?? err.message}`);
+    failures.add(err.message);
+    clearTimeout(nextTimer);
+    nextTimer = setTimeout(refresh, 1000);
+  }
+}
+
+// Ask the brain, apply the answer, come back when it says. Waits while the pet is being dragged.
+function step() {
   clearTimeout(nextTimer);
-  if (!win || win.isDestroyed() || dragTimer || asleep) return;
+  clock();
+  if (asleep) return keepCount();
+  if (!win || win.isDestroyed() || dragTimer) return;
   const started = performance.now();
   hearClaude();
   const now = Date.now();
@@ -507,7 +620,8 @@ function refresh() {
   const seen = report
     ? convert(report)
     : { screens: areas.map(() => ({ full: false })), fg: { exe: '', screen: 0 }, windows: [], media: [] };
-  const watching = detector.update(seen, now, files.games, settings.browserMedia);
+  const session = detector.update(seen, now, files.games, settings.browserMedia);
+  const watching = areas[session?.screen] ? session : null; // never on a monitor that is gone
   watched = Boolean(watching);
   const full = areas.map((_, i) => Boolean(seen.screens[i]?.full));
   fullScreens = full;
@@ -523,6 +637,8 @@ function refresh() {
   petCloud = crew.cloud;
   const wasAsking = petClaude === 'ask';
   petClaude = crew.state;
+  // Before anything that may hold the pet, so that no end of work goes unnoticed.
+  const finished = done.see(now, sessions);
   const wasPreview = preview;
   preview = keepPreview(preview, now, crew.state);
   // What a tour must neither begin over nor go on over.
@@ -543,6 +659,7 @@ function refresh() {
     const { id, color } = askTarget(asks, crew, petClaude === 'ask');
     askingId = id;
     if (wasAsking !== (petClaude === 'ask')) launcher?.statusChanged();
+    brain.watch(now, crew.state, done.ended());
     hideAway(now, { waiting: asks.length, color, full, watching, areas });
     return;
   }
@@ -552,7 +669,6 @@ function refresh() {
   const compact = front.mode(now, { choices: settings.clicks, auto: settings.compact, programs: settings.workPrograms });
   const waiting = sessions.filter((s) => s.state === 'ask').length;
   if (hint && now >= hint.until) hint = null;
-  const finished = done.see(now, sessions);
   cloudBusy = sessions.some((s) => s.cloud);
   if (compact !== wanted) {
     wanted = compact;
@@ -589,6 +705,7 @@ function refresh() {
     theme,
     now,
     claude: crew.state, // the pet's own session; the others have bugs of their own
+    ended: done.ended(),
     idle,
     watching,
     full,
@@ -719,6 +836,8 @@ async function listen() {
     const server = await startServer({
       token,
       onEvent: (event) => {
+        clock();
+        if (asleep) keepCount(); // what has run out by now is seen to end before the new begins
         tracker.apply(event, Date.now());
         done.event(event);
         memory.event(event, Date.now());
@@ -755,6 +874,7 @@ function updateVisibility() {
 
 // One soft tone when Claude starts waiting, none while it keeps waiting.
 function hearClaude() {
+  clock();
   const claude = tracker.state(Date.now());
   if (claude === claudeWas) return;
   claudeWas = claude;
@@ -824,6 +944,7 @@ const SWITCHES = ['calm', 'hideOnFullscreen', 'sound', 'faceit', 'reactions', 'w
 // One change from the tray or the settings window. Values are checked here. May return words for
 // the owner.
 function change(key, value) {
+  clock();
   let note;
   if (SWITCHES.includes(key) && typeof value === 'boolean') {
     if (key === 'autostart') writeAutostart(app, process.execPath, APP_DIR, value);
@@ -874,14 +995,17 @@ function setSchedule(data) {
   refresh();
 }
 
-const status = () => ({
-  pet: state.manualHidden ? 'stopped' : state.faceit ? 'faceit' : quiet() ? 'dnd' : state.blocked ? 'fullscreen' : 'shown',
-  dnd: dndKind(settings.dnd, Date.now()),
-  claude: tracker.state(Date.now()),
-  preview: preview?.scene ?? null,
-  asking: petClaude === 'ask',
-  playing: brain.playing(),
-});
+function status() {
+  clock();
+  return {
+    pet: state.manualHidden ? 'stopped' : state.faceit ? 'faceit' : quiet() ? 'dnd' : state.blocked ? 'fullscreen' : 'shown',
+    dnd: dndKind(settings.dnd, Date.now()),
+    claude: tracker.state(Date.now()),
+    preview: preview?.scene ?? null,
+    asking: petClaude === 'ask',
+    playing: brain.playing(),
+  };
+}
 
 const cannot = (what) => (quiet() ? 'quiet' : asleep || state.blocked ? 'hidden' : tour.running() ? 'tour' : brain.cannot(what, Date.now()));
 // A menu item is not greyed out for what passes in a moment.
@@ -953,7 +1077,7 @@ function setDragging(on, released = true) {
   clearInterval(dragTimer);
   if (on) {
     // Under «Не турбувати» there is only the «?»: a press on it goes to the session.
-    if (quiet()) return void opener.now();
+    if (quiet()) return void opener.now(askingId);
     if (brain.quiet(Date.now())) return; // a late click of the game must not move it or its score
     // In the game a press is a catch: a running pet is not dragged.
     if (brain.playing()) {
@@ -993,6 +1117,8 @@ function setDragging(on, released = true) {
       // A click skips only while the first bubble says so; later ones do nothing.
       clicks.reset();
       if (tour.greeting(Date.now())) return skipTour();
+    } else if (released && clicks.resting(Date.now())) {
+      // a fifth quick click after the four
     } else if (released && clicks.add(Date.now(), watched)) {
       opener.cancel();
       if (hint?.text === OPENING) hint = null;
@@ -1005,7 +1131,7 @@ function setDragging(on, released = true) {
     } else if (released) {
       // A click while a «?» shows goes to the session, but only once four can no longer come.
       if (askingId) {
-        opener.later();
+        opener.later(askingId); // the one clicked, even if another asks by then
         hint = { text: OPENING, until: Date.now() + CLICKS_WITHIN };
       }
       if (brain.click(Date.now())) care('stroke');
@@ -1197,7 +1323,12 @@ if (x11Args) {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
 
     settingsFile = path.join(app.getPath('userData'), 'settings.json');
-    settings = loadSettings(settingsFile);
+    settings = loadSettings(settingsFile, {
+      log: logError,
+      patient: restarted,
+      tell: (text, after) => { [settingsNotice, afterSave] = [text, after]; },
+    });
+    if (settingsNotice) save(); // a good file again, so the next start has nothing to tell
     family = createFamily({ state: settings.family });
     memory = createMemory({ state: settings.memory });
     tour = createTour({ seen: settings.tourSeen });
@@ -1210,8 +1341,10 @@ if (x11Args) {
     cloud = createCloud({
       onChange: () => launcher?.changed(),
       onEvents: (events) => {
+        clock();
         for (const { event, at } of events) {
-          tracker.apply(event, at);
+          // What was sent while the computer slept is heard only now.
+          tracker.apply(event, Math.max(at, wokeAt));
           done.event(event);
         }
         hearClaude();
@@ -1258,14 +1391,14 @@ if (x11Args) {
         // meanwhile. Any other preview, wider or lower than usual, must not move them.
         getBounds: () => {
           const spot = desksBy ?? spotNow;
-          if (spot && WIDE_SCENES.has(room)) return sceneBounds(spot, BASE, sizeOf(room), workAreas());
+          if (spot && WIDE_SCENES.has(room)) return sceneBounds(spot, BASE, { ...sizeOf(room), width: widthBeside(room) }, workAreas());
           if (desksBy) return { ...desksBy, ...BASE };
           return preview && spotNow ? { ...spotNow, ...BASE } : petBounds();
         },
       }),
       areaOf: (bounds) => screen.getDisplayMatching(bounds).workArea,
       // Beside a wide holiday scene the other desks stand further out. A wide preview moves them out too.
-      gap: () => sizeOf(room).width / 2,
+      gap: () => widthBeside(room) / 2,
       // Which side the manager takes follows the feast, not the scene: a question must not move the desks.
       offCentre: () => {
         const spot = { ...(desksBy ?? spotNow ?? homeSpot()), ...BASE };
@@ -1275,6 +1408,7 @@ if (x11Args) {
       onError: logError,
     });
     createTray();
+    setInterval(clock, BEAT);
     launcher = createLauncher({
       appDir: APP_DIR,
       settings: () => settings,
@@ -1291,6 +1425,7 @@ if (x11Args) {
       mouse,
       logError,
       linuxNotice,
+      settingsWarning,
       recoverPet,
       resetSpots,
       replayTour,
@@ -1316,7 +1451,11 @@ if (x11Args) {
     dialog.showErrorBox('Персонажик не запустився', err.message);
     app.exit(1);
   });
+  app.on('before-quit', () => {
+    quitting = true;
+  });
   app.on('will-quit', () => {
+    if (saveTimer) save(); // one more try
     faceitWatch?.stop();
     watcher?.stop();
   });

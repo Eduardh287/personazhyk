@@ -89,3 +89,263 @@ test('unknown colours and odd process names fall back to the defaults', () => {
   const full = file('odd.json', '{"color": "__proto__", "faceitProcesses": ["a.exe & calc"]}');
   assert.deepStrictEqual(loadSettings(full), defaults);
 });
+
+const busy = (t, name, times = Infinity, method = 'readFileSync') => {
+  const real = fs[method];
+  let left = times;
+  t.mock.method(fs, method, (from, ...rest) => {
+    if (from === name && left-- > 0) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
+    return real(from, ...rest);
+  });
+};
+const load = (full) => {
+  const told = [];
+  const settings = loadSettings(full, { tell: (text) => told.push(text) });
+  return { settings, told: told.join() };
+};
+const stored = (name, more = {}) => {
+  const full = path.join(dir, name);
+  saveSettings(full, { ...defaults, color: 'teal', name: 'Боря', ...more });
+  return full;
+};
+const read = (full) => fs.readFileSync(full, 'utf8');
+
+test('a file with a byte order mark is read', () => {
+  const { settings, told } = load(file('bom.json', '\uFEFF{"color": "teal"}'));
+  assert.strictEqual(settings.color, 'teal');
+  assert.strictEqual(told, '');
+});
+
+test('each save leaves a copy, and a failed copy does not fail the save', (t) => {
+  const full = stored('copy.json');
+  assert.strictEqual(read(`${full}.bak`), read(full));
+  if (process.platform !== 'win32') assert.strictEqual(fs.statSync(`${full}.bak`).mode & 0o777, 0o600);
+  busy(t, `${full}.bak.tmp`, Infinity, 'openSync');
+  const logged = [];
+  saveSettings(full, { ...defaults, color: 'pink' }, (line) => logged.push(line));
+  assert.strictEqual(loadSettings(full).color, 'pink');
+  assert.match(logged.join(), /copy of the settings/);
+});
+
+test('a file that is busy for a moment is read again', (t) => {
+  const full = stored('moment.json');
+  busy(t, full, 2);
+  const { settings, told } = load(full);
+  assert.strictEqual(settings.color, 'teal');
+  assert.strictEqual(told, '');
+});
+
+test('a damaged file is put aside and the copy is used', () => {
+  const full = stored('hurt.json');
+  fs.writeFileSync(full, '{"color": "te');
+  const { settings, told } = load(full);
+  assert.strictEqual(settings.name, 'Боря');
+  assert.match(told, /відновлено з копії.*settings\.json\.damaged/);
+  assert.strictEqual(read(`${full}.damaged`), '{"color": "te');
+});
+
+test('a damaged file without a copy is put aside and said so', () => {
+  const full = file('alone.json', 'junk');
+  const { settings, told } = load(full);
+  assert.strictEqual(settings.color, 'purple');
+  assert.match(told, /копії немає.*settings\.json\.damaged/);
+  assert.strictEqual(read(`${full}.damaged`), 'junk');
+});
+
+test('a missing file is restored from the copy', () => {
+  const full = stored('gone.json');
+  fs.rmSync(full);
+  const { settings, told } = load(full);
+  assert.strictEqual(settings.name, 'Боря');
+  assert.match(told, /зник/);
+});
+
+test('a file that cannot be read is never saved over, and its data is used once it can', (t) => {
+  const full = stored('locked.json', { city: 'Київ' });
+  const before = read(full);
+  fs.rmSync(`${full}.bak`);
+  busy(t, full);
+  const { settings, told } = load(full);
+  assert.match(told, /не читається.*типові/);
+  settings.color = 'pink'; // changed by the user meanwhile
+  assert.throws(() => saveSettings(full, settings), /not saving over/);
+  t.mock.restoreAll();
+  assert.strictEqual(read(full), before);
+  const late = saveSettings(full, settings);
+  assert.deepStrictEqual([late.name, late.city, late.color], ['Боря', 'Київ', 'pink']);
+  assert.deepStrictEqual(loadSettings(full), late);
+  assert.strictEqual(saveSettings(full, late), undefined);
+});
+
+for (const [what, hurt] of [['damaged', (full) => fs.writeFileSync(full, '{"na')], ['missing', (full) => fs.rmSync(full)]]) {
+  test(`a locked copy of a ${what} file is not overwritten by defaults`, (t) => {
+    const full = stored(`locked-copy-${what}.json`);
+    const copy = read(`${full}.bak`);
+    hurt(full);
+    busy(t, `${full}.bak`);
+    const { settings } = load(full);
+    assert.throws(() => saveSettings(full, settings), /not saving over/);
+    t.mock.restoreAll();
+    assert.strictEqual(read(`${full}.bak`), copy);
+    assert.strictEqual(saveSettings(full, settings).name, 'Боря');
+  });
+}
+
+test('a locked copy is waited for also when the file is healthy but older', (t) => {
+  const full = stored('older-locked.json', { city: 'Київ' });
+  fs.writeFileSync(full, '{"color": "blue"}');
+  busy(t, `${full}.bak`);
+  const { settings } = load(full);
+  assert.throws(() => saveSettings(full, settings), /not saving over/);
+  t.mock.restoreAll();
+  const late = saveSettings(full, settings);
+  assert.deepStrictEqual([late.city, late.color], ['Київ', 'blue']);
+});
+
+test('what the app gathered without the file does not replace what it had gathered', (t) => {
+  const project = (id, more) => ({ id, name: '', color: 'red', picked: false, symbol: 'star', ...more });
+  const full = stored('grown.json', {
+    memory: { ...extra.memory, xp: 500, level: 4 }, projects: [project('a', { name: 'Мій' })],
+    spots: { code: { x: 1, y: 1 } }, cloudChannel: `zhuchok-${'0a'.repeat(20)}`,
+  });
+  busy(t, full);
+  fs.rmSync(`${full}.bak`);
+  const { settings } = load(full);
+  Object.assign(settings, {
+    memory: { ...settings.memory, mood: 90 }, projects: [project('a'), project('b')],
+    spots: { idea: { x: 2, y: 2 } }, cloudChannel: `zhuchok-${'0b'.repeat(20)}`,
+  });
+  t.mock.restoreAll();
+  const late = saveSettings(full, settings);
+  assert.strictEqual(late.memory.xp, 500);
+  assert.deepStrictEqual(late.projects.map((p) => [p.id, p.name]), [['a', 'Мій'], ['b', '']]);
+  assert.deepStrictEqual(Object.keys(late.spots), ['code', 'idea']);
+  assert.strictEqual(late.cloudChannel, `zhuchok-${'0a'.repeat(20)}`);
+});
+
+test('a file that goes away while locked has nothing left to protect', (t) => {
+  const full = stored('leaves.json');
+  fs.rmSync(`${full}.bak`);
+  busy(t, full);
+  const { settings } = load(full);
+  t.mock.restoreAll();
+  fs.rmSync(full);
+  saveSettings(full, settings);
+  assert.strictEqual(loadSettings(full).color, 'purple');
+});
+
+test('a damaged file that cannot be put aside is not saved over until it is', (t) => {
+  const full = file('stuck.json', 'junk');
+  busy(t, full, Infinity, 'copyFileSync');
+  const { settings, told } = load(full);
+  assert.match(told, /лише після того/);
+  assert.throws(() => saveSettings(full, settings), /not saving over/);
+  t.mock.restoreAll();
+  saveSettings(full, settings);
+  assert.strictEqual(read(`${full}.damaged`), 'junk');
+});
+
+test('both damaged files are kept, and an empty one does not replace what was put aside', () => {
+  const full = file('both.json', 'first');
+  fs.writeFileSync(`${full}.bak`, 'second');
+  const { told } = load(full);
+  assert.match(told, /копія теж/);
+  assert.deepStrictEqual([read(`${full}.damaged`), read(`${full}.bak.damaged`)], ['first', 'second']);
+  fs.writeFileSync(full, '');
+  fs.writeFileSync(`${full}.bak`, '');
+  load(full);
+  assert.deepStrictEqual([read(`${full}.damaged`), read(`${full}.bak.damaged`)], ['first', 'second']);
+});
+
+test('keys an older version does not write come back from the copy', () => {
+  const full = stored('back.json', { city: 'Київ', outfit: { head: 'bow', eyes: '', neck: '' } });
+  fs.writeFileSync(full, '{"color": "blue"}'); // what an older version wrote
+  const { settings, told } = load(full);
+  assert.strictEqual(settings.color, 'blue');
+  assert.strictEqual(settings.city, 'Київ');
+  assert.strictEqual(told, '');
+});
+
+test('what was worn in an older version beats the copy', () => {
+  const full = stored('worn.json', { memory: { ...extra.memory, xp: 1000, level: 5 }, outfit: { head: 'bow', eyes: '', neck: '' } });
+  fs.writeFileSync(full, JSON.stringify({ wear: 'scarf' }));
+  const { settings } = load(full);
+  assert.deepStrictEqual(settings.outfit, { head: '', eyes: '', neck: 'scarf' });
+  assert.ok(!('wear' in settings));
+});
+
+test('keys of a newer version are kept', () => {
+  const full = file('newer.json', '{"later": {"a": 1}, "__proto__": {"polluted": true}}');
+  const settings = loadSettings(full);
+  assert.strictEqual(Object.getPrototypeOf(settings), Object.prototype);
+  assert.ok(!Object.hasOwn(settings, '__proto__'));
+  saveSettings(full, settings);
+  assert.deepStrictEqual(loadSettings(full).later, { a: 1 });
+});
+
+test('a locked copy does not stand in the way of a healthy file that has every key', (t) => {
+  const full = stored('whole.json');
+  busy(t, `${full}.bak`);
+  const { settings, told } = load(full);
+  assert.strictEqual(told, '');
+  saveSettings(full, { ...settings, color: 'pink' });
+  assert.strictEqual(loadSettings(full).color, 'pink');
+});
+
+test('a file held for a couple of seconds is waited for', (t) => {
+  const full = stored('seconds.json');
+  busy(t, full, 12);
+  assert.strictEqual(load(full).told, '');
+});
+
+test('a pet started again for its settings waits longer', (t) => {
+  const full = stored('patient.json');
+  busy(t, full, 30);
+  assert.strictEqual(loadSettings(full, { patient: true }).name, 'Боря');
+});
+
+test('what a passing trouble leaves to be told is nothing, and of damage what was done', (t) => {
+  const full = stored('passing.json');
+  const told = [];
+  const tell = (text, after) => told.push(after);
+  busy(t, full);
+  loadSettings(full, { tell });
+  t.mock.restoreAll();
+  fs.writeFileSync(full, 'junk');
+  busy(t, full, Infinity, 'copyFileSync');
+  loadSettings(full, { tell });
+  assert.strictEqual(told[0], '');
+  assert.match(told[1], /пошкоджений.*відновлено з копії.*збережено поруч/);
+});
+
+test('with nothing read, what the person may have switched off stays off', (t) => {
+  const full = stored('blind.json');
+  fs.rmSync(`${full}.bak`);
+  busy(t, full);
+  const { settings } = load(full);
+  assert.deepStrictEqual([settings.versionCheck, settings.tourSeen, settings.weather, settings.cloud], [false, true, false, false]);
+  t.mock.restoreAll();
+  assert.strictEqual(saveSettings(full, settings).versionCheck, true); // as the file has it
+});
+
+test('a project removed and a new channel chosen while the file was locked stay so', (t) => {
+  const project = (id) => ({ id, name: '', color: 'red', picked: true, symbol: 'star' });
+  const channel = (n) => `zhuchok-${n.repeat(20)}`;
+  const full = stored('chosen.json', { projects: [project('a'), project('b')], cloud: true, cloudChannel: channel('0a') });
+  busy(t, full); // the copy is read, so the person sees their projects and channel
+  const { settings } = load(full);
+  Object.assign(settings, { projects: [project('b')], cloudChannel: channel('0b') });
+  t.mock.restoreAll();
+  const late = saveSettings(full, settings);
+  assert.deepStrictEqual(late?.projects.map((p) => p.id) ?? loadSettings(full).projects.map((p) => p.id), ['b']);
+  assert.strictEqual(loadSettings(full).cloudChannel, channel('0b'));
+});
+
+test('the pet started again for its settings asks to be restarted by hand', (t) => {
+  const full = stored('by-hand.json');
+  busy(t, full);
+  const told = [];
+  loadSettings(full, { patient: true, tell: (text) => told.push(text) });
+  assert.doesNotMatch(told.join(), /перезапуститься/);
+  assert.match(told.join(), /Закрийте жучка й запустіть його знову/);
+});

@@ -6,6 +6,7 @@ const ctx = canvas.getContext('2d');
 const label = document.getElementById('name');
 const frame = { scene: 'stand', flip: false, peek: 0, tick: 0, turn: 0, dy: 0, blink: false };
 let scale = 0; // device pixels per cell
+let side = 0; // room the window has on each side of the pet's box
 let painted = ''; // what is on the canvas now
 
 function draw() {
@@ -22,6 +23,7 @@ function draw() {
   const height = GRID.h * scale;
   // Painting costs far more than working out the picture: skip it when nothing moved by a pixel.
   const next = `${width}x${height}:${rects.join()}`;
+  centre(GRID, width, height);
   if (next === painted) return;
   painted = next;
   if (canvas.width !== width || canvas.height !== height) {
@@ -29,6 +31,7 @@ function draw() {
     canvas.height = height;
     canvas.style.width = `${width / window.devicePixelRatio}px`;
     canvas.style.height = `${height / window.devicePixelRatio}px`;
+    centre(GRID, width, height);
     placeCloud();
   } else ctx.clearRect(0, 0, width, height);
   for (const [x, y, w, h, color] of rects) {
@@ -37,30 +40,62 @@ function draw() {
   }
 }
 
+// The main process sizes the window in cells of CSS px, the canvas has whole device pixels per
+// cell and so is narrower at 125 % and the like: it goes to the middle of its room, on a whole
+// device pixel. What hangs under the ground line keeps the ground where the window has it.
+function centre(grid, width, height) {
+  const dpr = window.devicePixelRatio;
+  const cell = frame.small ? SMALL_CELL : CELL;
+  const snap = (css) => `${Math.round(css * dpr) / dpr}px`;
+  const left = snap(side + (grid.w * cell - width / dpr) / 2);
+  const bottom = snap((grid.below ?? 0) * (cell - scale / dpr));
+  if (canvas.style.left === left && canvas.style.bottom === bottom) return;
+  canvas.style.left = left;
+  canvas.style.bottom = bottom;
+  // Not before the canvas has its size.
+  if (canvas.style.height) placeCloud();
+}
+
 // A cloud session: the cloud and the signal going up to it, and the name above them.
 const sky = document.getElementById('cloud');
 const CLOUD_WIDTH = 32;
+const NAME_HEIGHT = 14; // as in style.css
 const cloudSize = () => (frame.small ? SMALL_CELL / CELL : 1);
 let clouded = false;
 let skyTimer = null;
 let skyShift = 0; // where a feast draws the pet off the middle of its picture
+let roof = 0; // how much of the window is above the screen
+let cramped = false; // the cloud and the name do not fit under the edge of the screen as they are
+let drawnCramped = null; // what the cloud was last drawn for
 
 function placeCloud() {
-  label.style.bottom = clouded ? `${window.CloudArt.HEIGHT * cloudSize() + 2}px` : canvas.style.height;
+  label.style.bottom = clouded ? `${window.CloudArt.HEIGHT * cloudSize() + 2}px`
+    : `${(parseFloat(canvas.style.height) || 0) + (parseFloat(canvas.style.bottom) || 0)}px`;
   sky.hidden = !clouded;
+  // At the top of a screen the cloud comes to the edge, and the name goes under it.
+  const top = window.innerHeight - window.CloudArt.HEIGHT * cloudSize(); // of the cloud, as it is
+  cramped = clouded && top - (label.hidden ? 0 : NAME_HEIGHT + 2) < roof;
+  sky.style.bottom = `${cramped ? top - roof : 0}px`;
+  // Not at the next step of the wave: it would lie over the pet until then.
+  if (clouded && drawnCramped !== cramped) {
+    clearTimeout(skyTimer);
+    drawCloud();
+  }
   sky.style.left = `${(parseFloat(canvas.style.left) || 0) + (parseFloat(canvas.style.width) || 0) / 2 - CLOUD_WIDTH * cloudSize() / 2 + skyShift}px`;
 }
 
 function drawCloud() {
-  const { HEIGHT, STEP, cloudRects } = window.CloudArt;
+  const { HEIGHT, DEPTH, STEP, cloudRects } = window.CloudArt;
   const dpr = window.devicePixelRatio * cloudSize();
   const px = (v) => Math.round(v * dpr);
   sky.width = px(CLOUD_WIDTH);
   sky.height = px(HEIGHT);
   sky.style.width = `${CLOUD_WIDTH * cloudSize()}px`;
   sky.style.height = `${HEIGHT * cloudSize()}px`;
+  drawnCramped = cramped;
   const g = sky.getContext('2d');
   for (const [x, y, w, h, color] of cloudRects(Date.now())) {
+    if (cramped && y >= DEPTH - HEIGHT) continue; // the waves would lie over the pet
     const left = px(x + CLOUD_WIDTH / 2);
     const top = px(y + HEIGHT);
     g.fillStyle = color;
@@ -73,7 +108,7 @@ function setCloud(on) {
   if (on !== clouded) {
     clouded = on;
     clearTimeout(skyTimer);
-    if (on) drawCloud();
+    drawnCramped = null; // placeCloud draws it, once it knows where the cloud goes
   }
   placeCloud();
 }
@@ -102,7 +137,8 @@ setTimeout(animate, FRAME_MS);
 // When the pet asks or suggests a break, it turns round in two steps.
 const TURNING = new Set(['ask', 'sofaAsk', 'break']);
 let turnTimers = [];
-function setScene({ scene, flip, peek = 0, festive, scarf, costume, cheer, kit, outfit, seated, color, growth, things, name = '', narrow = false, side = 0, cloud = false, small = false, mark = null, sign = false, box = false }) {
+function setScene({ scene, flip, peek = 0, festive, scarf, costume, cheer, kit, outfit, seated, color, growth, things, name = '', narrow = false, side: room = 0, cloud = false, small = false, mark = null, sign = false, box = false }) {
+  side = room;
   frame.box = box;
   frame.small = small;
   frame.mark = mark;
@@ -122,11 +158,10 @@ function setScene({ scene, flip, peek = 0, festive, scarf, costume, cheer, kit, 
   label.textContent = name;
   label.hidden = !name;
   label.classList.toggle('narrow', narrow);
-  canvas.style.left = `${side}px`; // the window is wider than the pet when the name is
   // The name is over the pet, also where it is drawn right of the middle of the scene.
   const grid = gridOf({ scene, mark, box });
   const right = PET_RIGHT[scene] && PET_RIGHT[scene] * (frame.flip ? -1 : 1);
-  const offCentre = right && (9 - grid.x + right) * cellScale(window.devicePixelRatio) / window.devicePixelRatio - grid.w * CELL / 2;
+  const offCentre = right && right * cellScale(window.devicePixelRatio) / window.devicePixelRatio;
   label.style.left = right ? `calc(50% + ${offCentre}px)` : '';
   skyShift = right ? offCentre : 0;
   setCloud(cloud);
@@ -148,14 +183,21 @@ function setScene({ scene, flip, peek = 0, festive, scarf, costume, cheer, kit, 
   draw();
 }
 // At the top of a screen the name comes down as far as it has to.
-function placeName(roof = 0) {
+function placeName() {
   label.style.marginBottom = '0px';
-  const over = roof - label.offsetTop;
+  const under = cramped ? window.CloudArt.DEPTH * cloudSize() : 0;
+  const over = roof + under - label.offsetTop;
   if (!label.hidden && over > 0) label.style.marginBottom = `${-over}px`;
 }
 window.petHost.onScene((message) => {
+  roof = message.roof ?? 0;
   setScene(message);
-  placeName(message.roof);
+  placeName();
+});
+// The window may get its new size after the message about it.
+window.addEventListener('resize', () => {
+  placeCloud();
+  placeName();
 });
 
 // Claude is waiting: two soft notes, made on the spot.

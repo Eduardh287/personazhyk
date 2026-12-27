@@ -166,3 +166,44 @@ test('choosing "music" ends a browser video at once', () => {
   assert.strictEqual(watcher.update(report, 10100, [], 'music'), null);
   assert.ok(watcher.music());
 });
+
+test('tools from Steam and the League client are no games', () => {
+  for (const exe of ['C:\\S\\steamapps\\common\\Blender\\blender.exe', 'C:\\S\\steamapps\\common\\wallpaper_engine\\wallpaper64.exe',
+    'C:\\S\\steamapps\\common\\OBS Studio\\bin\\64bit\\obs64.exe', 'C:\\Riot Games\\League of Legends\\LeagueClient.exe',
+    'C:\\Riot Games\\League of Legends\\LeagueClientUx.exe']) assert.ok(!w.isGame(exe), exe);
+  assert.ok(w.isGame('C:\\Riot Games\\League of Legends\\Game\\League of Legends.exe'));
+  assert.ok(w.isGame('C:\\S\\steamapps\\common\\Blender\\blender.exe', ['blender.exe']));
+});
+
+test('notGames of games.json wins, and the file is not rewritten', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-games-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const file = path.join(folder, 'games.json');
+  const text = '{"games": ["D:/Games"], "notGames": ["editor.exe", 5]}';
+  fs.writeFileSync(file, text);
+  const list = w.loadGames(file);
+  assert.ok(w.isGame('D:\\Games\\a\\a.exe', list));
+  assert.ok(!w.isGame('D:\\Games\\a\\editor.exe', list));
+  assert.ok(!w.isGame('C:\\S\\steamapps\\common\\X\\editor.exe', list));
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), text);
+});
+
+test('a session whose monitor is gone ends at once', () => {
+  const watcher = w.createWatcher();
+  const media = [{ app: 'chrome', type: 'Video' }];
+  const two = { screens: [{ full: false }, { full: true, cover: 7 }], fg: { exe: 'C:\\chrome.exe', screen: 1 }, media };
+  watcher.update(two, 0);
+  assert.strictEqual(watcher.update(two, 2000).screen, 1);
+  assert.strictEqual(watcher.update({ screens: [{ full: false }], fg: { exe: '', screen: 0 }, media: [] }, 3000), null);
+});
+
+test('the time the computer slept is not watching', () => {
+  const watcher = w.createWatcher();
+  const report = { screens: [{ full: true, cover: 7 }], fg: { exe: 'D:\\steamapps\\common\\x\\x.exe', screen: 0 }, media: [] };
+  watcher.update(report, 0);
+  const began = watcher.update(report, 2000).since;
+  watcher.update(report, 3000);
+  watcher.slept(3 * 60 * 60 * 1000);
+  const after = watcher.update(report, 3000 + 3 * 60 * 60 * 1000);
+  assert.strictEqual(after.since, began + 3 * 60 * 60 * 1000);
+});

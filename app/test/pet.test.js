@@ -220,3 +220,38 @@ test('the box of an update is a target of its own beside the pet, in any scene',
     }
   }
 });
+
+test('hiding behind the blanket, nothing worn shows under the sofa', () => {
+  const dress = [{ scarf: true }, { outfit: { neck: 'scarf' } }, { costume: 'warlord' }, { outfit: { neck: 'bowtie' }, festive: true }];
+  for (const worn of dress) {
+    for (let t = 0; t < 32; t += 0.5) {
+      const under = petRects({ scene: 'hide', tick: Math.floor(t), t, ...worn }).filter(([, y, , h]) => y + h > 13.001);
+      // Only the two feet of the sofa stand on the floor.
+      assert.deepStrictEqual(under.map(([x, y]) => [x, y]), [[-1, 13], [17, 13]], `${JSON.stringify(worn)} at ${t}`);
+    }
+  }
+});
+
+test('the box of an update has its own room: it covers nothing of any scene', () => {
+  const { gridOf } = require('../src/pet');
+  const { WIDE_SCENES } = require('../src/lib/holidays');
+  // Never shown while these play: they have the box in the picture itself.
+  const scenes = Object.keys(GRIDS).filter((scene) => !['parcel', 'herald', 'unbox', 'alert'].includes(scene)); // nor over the «?»
+  assert.ok([...WIDE_SCENES].every((scene) => scenes.includes(scene)));
+  const crossed = new Set();
+  for (const scene of scenes) {
+    for (const flip of [false, true]) {
+      for (let t = 0; t < 60; t += 0.5) {
+        const frame = { scene, flip, t, tick: Math.floor(t), turn: 2, cheer: true, festive: true, scarf: true, things: 9, growth: 3 };
+        const bare = petRects(frame);
+        const boxed = petRects({ ...frame, box: true });
+        const box = boxed.slice(bare.length);
+        assert.ok(box.length > 0);
+        if (bare.some(([x, y, w, h]) => box.some(([bx, by, bw, bh]) => x < bx + bw && bx < x + w && y < by + bh && by < y + h))) crossed.add(scene);
+      }
+    }
+    const grid = gridOf({ scene, box: true });
+    assert.strictEqual(grid.x + grid.w / 2, GRIDS[scene].x + GRIDS[scene].w / 2, `${scene}: the pet stays put`);
+  }
+  assert.deepStrictEqual([...crossed], []);
+});

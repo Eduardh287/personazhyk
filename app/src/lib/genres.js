@@ -20,8 +20,9 @@ const STEAM = Object.freeze({
   8930: 'strategy', // Sid Meier's Civilization V
   20900: 'rpg', // The Witcher: Enhanced Edition Director's Cut
   20920: 'rpg', // The Witcher 2: Assassins of Kings Enhanced Edition
+  22300: 'rpg', // Fallout 3
   22320: 'rpg', // The Elder Scrolls III: Morrowind Game of the Year Edition
-  22370: 'shooter', // Fallout 3: Game of the Year Edition
+  22370: 'rpg', // Fallout 3: Game of the Year Edition
   39210: 'rpg', // FINAL FANTASY XIV Online
   48700: 'strategy', // Mount & Blade: Warband
   105600: 'survival', // Terraria
@@ -266,6 +267,7 @@ const RETRY = 30 * 1000; // ms before a lookup that found nothing is made again
 // The appid of the game installed in this folder of the library, or null. Throws when the library
 // cannot be read.
 function appIdOf(library, folder, files) {
+  let first = null; // games may share a folder: Half-Life holds Counter-Strike 1.6 too
   for (const name of files.readdirSync(library)) {
     const id = MANIFEST.exec(name)?.[1];
     if (!id) continue;
@@ -275,9 +277,11 @@ function appIdOf(library, folder, files) {
     } catch {
       continue; // Steam is writing it: the others can still be read
     }
-    if (dir?.toLowerCase() === folder.toLowerCase()) return Number(id);
+    if (dir?.toLowerCase() !== folder.toLowerCase()) continue;
+    if (Object.hasOwn(STEAM, id)) return Number(id);
+    first ??= Number(id);
   }
-  return null;
+  return first;
 }
 
 const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : null);

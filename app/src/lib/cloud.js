@@ -9,8 +9,8 @@ const WAIT_MOST = 5 * 60 * 1000; // between tries while it does not answer
 const FIRST = '30m'; // how far back the first look goes
 const BODY_MOST = 512 * 1024;
 const LINES_MOST = 200; // of one answer: the newest
-const { EVENTS: SENT } = require('../cloud-send');
-const EVENTS = new Set(SENT);
+const { EVENTS: SENT, AGENT_EVENTS } = require('../cloud-send');
+const EVENTS = new Set([...SENT, ...AGENT_EVENTS]);
 
 const newChannel = () => `zhuchok-${crypto.randomBytes(20).toString('hex')}`;
 const isChannel = (value) => typeof value === 'string' && /^zhuchok-[0-9a-f]{40}$/.test(value);
@@ -32,13 +32,16 @@ function readLine(line, now) {
     inner = null;
   }
   const project = cleanName(inner?.p, 40);
-  if (inner?.v !== 1 || !EVENTS.has(inner.e) || !/^[0-9a-f]{16}$/.test(inner.s) || !project) {
+  const agent = AGENT_EVENTS.includes(inner?.e);
+  if (inner?.v !== 1 || !EVENTS.has(inner.e) || !/^[0-9a-f]{16}$/.test(inner.s) || !project
+    || (agent && !/^[0-9a-f]{16}$/.test(inner.a))) {
     return { id: outer.id, at, event: null };
   }
   const event = {
     hook_event_name: inner.e, session_id: `cloud:${inner.s}`, cloud: true,
     session_folder: project, session_folder_source: 'project',
     ...(inner.t === 'AskUserQuestion' ? { tool_name: inner.t } : {}),
+    ...(agent ? { agent_id: `cloud:${inner.a}` } : {}),
   };
   return { id: outer.id, at, event };
 }

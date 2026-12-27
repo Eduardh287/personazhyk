@@ -15,9 +15,9 @@ const desktopFiles = require('./lib/platform/desktop');
 const macFiles = require('./lib/platform/mac');
 const { RUN_AS_NODE, hookRuntime } = require('./lib/platform/hook-runtime');
 const { isFestive } = require('./lib/schedule');
-const { costumeAt } = require('./lib/themes');
+const { costumeAt, costumeUntil } = require('./lib/themes');
 const { icoFromPng, shortcutSpec } = require('./lib/shortcut');
-const { MESSAGES, createUpdater, unfinished } = require('./lib/update');
+const { MESSAGES, createUpdater, unfinished, updating } = require('./lib/update');
 const { trayIcon } = require('./tray-icon');
 
 // The only addresses the window opens, in the system browser. The page names one, never gives it.
@@ -28,7 +28,7 @@ const LINKS = {
 
 const claudeFile = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'settings.json');
 
-function createLauncher({ appDir, settings, schedule, status, change, memory, weather, cloud, setSchedule, setStopped, playPreview, mouse, logError, about, report, linuxNotice, recoverPet, resetSpots, newVersion, replayTour }) {
+function createLauncher({ appDir, settings, schedule, status, change, memory, weather, cloud, setSchedule, setStopped, playPreview, mouse, logError, about, report, linuxNotice, settingsWarning, recoverPet, resetSpots, newVersion, replayTour }) {
   let win = null;
   let found = null; // what the last update check showed
   let installed = null; // the result of an applied update, until the restart
@@ -67,10 +67,12 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
       cloud: cloud(),
       festive: isFestive(new Date()),
       costume: themes ? costumeAt(new Date()) : '',
+      costumeUntil: themes ? costumeUntil(new Date()) : '',
       schedule: schedule(),
       hooks: claude(),
       update: applying ? null : pending(), // mid-install it is not "unfinished" yet
       notice: process.platform === 'linux' ? linuxNotice?.() : null,
+      warning: settingsWarning?.() ?? '',
     };
   }
 
@@ -204,6 +206,12 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
       applying = true;
       try {
         installed = await createUpdater({ appDir }).apply(found);
+      } catch (err) {
+        if (err.pending) {
+          installed = err.pending; // merged: the running code is the old one
+          found = null;
+        }
+        throw err;
       } finally {
         applying = false;
       }
@@ -214,6 +222,7 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
       const todo = pending();
       if (!todo) return;
       if (todo.finishOnRestart) {
+        if (updating(appDir)) throw new Error(MESSAGES.updating);
         const node = findNode();
         if (!node) throw new Error(MESSAGES['no-node']);
         const env = { ...process.env };
@@ -306,6 +315,11 @@ function createLauncher({ appDir, settings, schedule, status, change, memory, we
     win.removeMenu();
     win.on('closed', () => {
       win = null;
+    });
+    // A crashed page stays blank: the window goes, and the next open makes a new one.
+    win.webContents.on('render-process-gone', (_e, details) => {
+      logError(`settings renderer gone: ${details.reason}`);
+      win?.destroy();
     });
     win.on('focus', push); // autostart and hooks may have been changed elsewhere
     win.webContents.on('will-navigate', (e) => e.preventDefault());

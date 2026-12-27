@@ -8,6 +8,11 @@ const ASK_TTL = 60 * 60 * 1000;
 const OPEN_TTL = 12 * 60 * 60 * 1000;
 // Cloud signals come over a public service: only so many sessions of theirs are followed at once.
 const CLOUD_MOST = 8;
+const CLOUD_HELPERS_MOST = 10; // of one cloud session
+// A helper in the cloud says it goes on every 10 minutes of work: silent for longer, its end got lost.
+const CLOUD_HELPER_TTL = 25 * 60 * 1000;
+// A start heard this soon after the same helper's end is the two signals arriving in the wrong order.
+const LATE_START = 10 * 1000;
 
 function createTracker() {
   // session_id -> { notice: time of a "needs you" notification or null, actors: Map,
@@ -15,19 +20,34 @@ function createTracker() {
   //   of its bug }.
   // An actor is the main conversation ('') or a subagent (its agent_id): { at, ask, started, paused }.
   // started is the time of SubagentStart; only those subagents get a helper.
+  // tools: what the pending questions are about, one name each; their own results answer them.
   // paused: interrupted, so not counted until its next event.
   const sessions = new Map();
   const heard = new Map(); // session_id -> time of its last event, until it ends; idle ones too
+  const left = new Map(); // agent_id of a cloud helper, or a cloud session -> when it ended
 
   function apply(event, now) {
     const { hook_event_name: name, session_id: id, agent_id: agent } = event;
     if (!name || !id) return;
     if (name === 'SessionEnd') {
+      if (event.cloud === true) {
+        for (const [key, at] of left) if (now - at > LATE_START) left.delete(key);
+        left.set(id, now);
+      }
       sessions.delete(id);
       heard.delete(id);
       return;
     }
-    if (event.cloud === true && !sessions.has(id) && [...sessions.values()].filter((s) => s.cloud).length >= CLOUD_MOST) return;
+    // Ended sessions stay in the list until the next look: only busy ones take a place.
+    const taken = () => [...sessions.values()].filter((s) => s.cloud && stateOf(s) !== 'idle').length;
+    if (event.cloud === true && !sessions.has(id) && taken() >= CLOUD_MOST) return;
+    if (event.cloud === true && agent) {
+      for (const [key, at] of left) if (now - at > LATE_START) left.delete(key);
+      if (name === 'SubagentStop') left.set(agent, now);
+      else if (left.has(agent) || left.has(id)) return;
+      const actors = sessions.get(id)?.actors;
+      if (name === 'SubagentStart' && actors && !actors.has(agent) && actors.size > CLOUD_HELPERS_MOST) return;
+    }
     heard.set(id, now);
     const session = sessions.get(id) ?? { notice: null, actors: new Map(), since: now };
     sessions.set(id, session);
@@ -51,17 +71,35 @@ function createTracker() {
       if (ASK_NOTIFICATIONS.has(event.notification_type)) session.notice = now;
       return;
     }
-    session.notice = null;
     const actor = agent ?? '';
-    const set = (ask, started = session.actors.get(actor)?.started) => session.actors.set(actor, { at: now, ask, started });
+    const before = session.actors.get(actor);
+    const result = name === 'PostToolUse' || name === 'PostToolUseFailure';
+    const pending = (before?.ask && before.tools) || [];
+    if (result && pending.length && event.tool_name) {
+      // Tools run side by side: the question waits until each one asked about has its result.
+      const at = pending.indexOf(event.tool_name);
+      if (at < 0) return;
+      if (pending.length > 1) {
+        before.tools = pending.toSpliced(at, 1);
+        return;
+      }
+    }
+    session.notice = null;
+    const set = (ask, started = before?.started, tools = []) => session.actors.set(actor, { at: now, ask, started, tools });
+    const named = event.tool_name ? [event.tool_name] : [];
 
     if (name === 'UserPromptSubmit') {
       for (const other of session.actors.values()) other.ask = false; // background subagents go on
       set(false);
-    } else if (name === 'PreToolUse') set(event.tool_name === 'AskUserQuestion');
-    else if (name === 'PermissionRequest') set(true);
-    else if (name === 'PostToolUse' || name === 'PostToolUseFailure') set(false);
-    else if (name === 'SubagentStart' && agent) set(false, now);
+    } else if (name === 'PreToolUse') set(event.tool_name === 'AskUserQuestion', before?.started, named);
+    else if (name === 'PermissionRequest') {
+      // Claude Code's own question may be told of twice, but only one can be open.
+      const again = event.tool_name === 'AskUserQuestion' && pending.includes(event.tool_name);
+      set(true, before?.started, again ? pending : [...pending, ...named]);
+    }
+    else if (result) set(false);
+    // In the cloud a start is repeated while the helper works: it keeps its place in the row.
+    else if (name === 'SubagentStart' && agent) set(false, (event.cloud && before?.started) || now);
     else if (name === 'SubagentStop' && agent) session.actors.delete(agent);
     else if (name === 'Stop' || name === 'StopFailure') {
       session.actors.delete(actor);
@@ -78,7 +116,8 @@ function createTracker() {
     for (const [id, session] of sessions) {
       if (session.notice !== null && now - session.notice > ASK_TTL) session.notice = null;
       for (const [key, actor] of session.actors) {
-        if (now - actor.at > (actor.ask ? ASK_TTL : WORK_TTL)) session.actors.delete(key);
+        const work = session.cloud && key !== '' ? CLOUD_HELPER_TTL : WORK_TTL;
+        if (now - actor.at > (actor.ask ? ASK_TTL : work)) session.actors.delete(key);
       }
       if (session.notice === null && session.actors.size === 0) sessions.delete(id);
     }
@@ -132,13 +171,28 @@ function createTracker() {
     }
   }
 
+  // Moves every remembered time by `by` ms: the computer slept, or its clock was set back. Silence
+  // is counted only in the time that somebody could have been heard.
+  function shift(by) {
+    for (const session of sessions.values()) {
+      session.since += by;
+      if (session.notice !== null) session.notice += by;
+      for (const actor of session.actors.values()) {
+        actor.at += by;
+        if (actor.started !== undefined) actor.started += by;
+      }
+    }
+    for (const [id, at] of heard) heard.set(id, at + by);
+    for (const [key, at] of left) left.set(key, at + by);
+  }
+
   // Where a session runs, for a click on its «?».
   function origin(id) {
     const s = sessions.get(id);
     return { id, from: s?.from, pid: s?.pid, cloud: Boolean(s?.cloud) };
   }
 
-  return { apply, state, active, helpers, alive, dropCloud, origin };
+  return { apply, state, active, helpers, alive, dropCloud, shift, origin };
 }
 
-module.exports = { createTracker, CLOUD_MOST, WORK_TTL, ASK_TTL, OPEN_TTL };
+module.exports = { createTracker, CLOUD_MOST, CLOUD_HELPER_TTL, WORK_TTL, ASK_TTL, OPEN_TTL };

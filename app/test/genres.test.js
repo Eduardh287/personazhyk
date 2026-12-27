@@ -124,3 +124,9 @@ test('a film costume is worn from the first day in cinemas for six weeks', () =>
     assert.ok(days > 0 && costume);
   }
 });
+
+test('Fallout 3 is a role-playing game; of two games in one folder the known one counts', (t) => {
+  assert.deepStrictEqual([STEAM[22300], STEAM[22370]], ['rpg', 'rpg']);
+  const { exe } = library(t, [[10, 'Half-Life'], [70, 'Half-Life']]);
+  assert.strictEqual(createGenres().genreOf(exe('Half-Life')), 'shooter');
+});

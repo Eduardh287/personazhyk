@@ -72,3 +72,8 @@ test('the place under «Не турбувати» leaves a fullscreen screen as 
   assert.ok(game.spot.x >= 1000 && !game.hidden);
   assert.ok(ask({ full: [true, true] }).hidden);
 });
+
+test('a game just left, something fullscreen on the other screen: it stays where nothing is fullscreen', () => {
+  const p = place({ watching: { kind: 'game', screen: 0 }, full: [false, true] });
+  assert.deepStrictEqual(p, { mode: 'corner', screen: 0 });
+});

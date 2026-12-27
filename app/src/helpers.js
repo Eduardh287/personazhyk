@@ -3,7 +3,7 @@ const { SEAT, BADGE, BOSS, deskSpot, helperSpot, officeRoom, progress, gone, bub
 const { LABEL, wrapName, spreadLabels } = window.Manager;
 const { stepOffice } = window.Office;
 const { symbolCells } = window.Symbols;
-const { cloudRects, STEP, HEIGHT } = window.CloudArt;
+const { cloudRects, STEP, HEIGHT, DEPTH } = window.CloudArt;
 
 const NAME_LINE = 11; // CSS px: each further line of the name over a manager
 const NAME_FONT = 10;
@@ -132,6 +132,9 @@ function build(now) {
     if (desk.id !== own?.id) spots.push({ key: desk.id, project: desk.project, ...deskSpot(seat, deskWidth), ready: seated, quiet: desk.asking });
     const full = cellScale(dpr(), 3);
     const inset = x + Math.round((px(deskWidth) - GRIDS.work.w * full) / 2);
+    // At the top of a screen the cloud comes to the edge and the name goes under it, as over the pet.
+    const roof = px(message.roof ?? 0);
+    const cramped = Boolean(desk.cloud) && bottom - px(HEIGHT + 16) < roof;
     if (seated) {
       // Waiting: it turns round in two steps and holds up its question.
       const turn = desk.asking ? Math.min(2, Math.floor((now - desk.askedAt) / 250)) : 0;
@@ -139,15 +142,18 @@ function build(now) {
       if (turn === 2) questions.push({ left: inset, t: t + desk.seat * 3 });
       if (desk.cloud) {
         const middle = inset + (9 - GRIDS.work.x) * full;
+        const shift = cramped ? roof - (bottom - px(HEIGHT)) : 0;
         for (const [cx, cy, w, cellsHigh, color] of cloudRects(now + desk.seat * 3 * STEP)) {
-          ops.push([middle + px(cx), bottom + px(cy), px(cx + w) - px(cx), px(cy + cellsHigh) - px(cy), color]);
+          if (cramped && cy >= DEPTH - HEIGHT) continue; // the waves would lie over the bug
+          ops.push([middle + px(cx), bottom + px(cy) + shift, px(cx + w) - px(cx), px(cy + cellsHigh) - px(cy), color]);
         }
       }
     } else {
       busy = true;
       addScene(ops, walking(tick, desk.color), x + Math.round((px(deskWidth) - GRIDS.stand.w * full) / 2), bottom, 3);
     }
-    addLabel(labels, desk.label, x + px(deskWidth / 2), desk.cloud ? bottom - px(HEIGHT + 16) : bottom - GRIDS.work.h * full - px(30)); // clear of the managers' names
+    const above = desk.cloud ? bottom - px(HEIGHT + 16) : bottom - GRIDS.work.h * full - px(30); // clear of the managers' names
+    addLabel(labels, desk.label, x + px(deskWidth / 2), cramped ? roof + px(DEPTH) : above);
   }
   if (message.extra > 0) addLabel(labels, `+${message.extra}`, px(place('+', message.badge) + BADGE / 2), bottom - px(34));
 
@@ -162,7 +168,19 @@ function build(now) {
     spots.push({ key: helper.id, project: helper.project, ...helperSpot(seat), ready: seated });
     if (seated) {
       addScene(ops, { scene: 'work', t: t + helper.seat * 3, tick: tick + helper.seat * 3, color: helper.color }, x, bottom, HELPER_CELL);
-      for (const [bx, by, w, h, color] of ball?.players.includes(helper.seat) ? [] : bubbleRects(now, helper.seat)) {
+      if (helper.cloud) {
+        // The same cloud as over a cloud session's desk, at the helper's size.
+        const middle = x + Math.round((9 - GRIDS.work.x) * scale);
+        const small = (v) => px((v * HELPER_CELL) / 3);
+        // At the top of a screen the cloud comes to the edge, as over a desk.
+        const shift = Math.max(0, px(message.roof ?? 0) - (bottom - small(HEIGHT)));
+        for (const [cx, cy, w, cellsHigh, color] of cloudRects(now + helper.seat * 3 * STEP)) {
+          if (shift && cy >= DEPTH - HEIGHT) continue; // the waves would lie over the bug
+          ops.push([middle + small(cx), bottom + small(cy) + shift, small(cx + w) - small(cx), small(cy + cellsHigh) - small(cy), color]);
+        }
+      }
+      // No speech bubble under a cloud: they would cover each other.
+      for (const [bx, by, w, h, color] of helper.cloud || ball?.players.includes(helper.seat) ? [] : bubbleRects(now, helper.seat)) {
         const top = bottom - GRIDS.work.h * scale;
         ops.push([x + px(14 + bx), top + px(by - 8), px(w), px(h), recolor(color, helper.color)]);
       }

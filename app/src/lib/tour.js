@@ -3,6 +3,7 @@
 
 const START_AFTER = 15 * 1000; // after the start: by then the screens have been looked at
 const AGAIN = 2 * 60 * 1000; // after an interrupted one
+const LOST = 10 * 1000; // a running one is looked at every second; a longer gap means nobody saw it
 
 // scene of pet.js, how long, words in the bubble (lines of at most 42 characters). cloud: with the
 // cloud of a cloud session over it; small: as small as in compact mode.
@@ -21,6 +22,7 @@ function createTour({ seen = false } = {}) {
   let asked = false; // the user has just asked for it: no waiting for a quiet moment
   let since = null; // when the running one began
   let notBefore = null;
+  let looked = 0; // the latest look at a running one
 
   const end = () => {
     since = null;
@@ -52,7 +54,9 @@ function createTour({ seen = false } = {}) {
     if (since !== null && now < since) since = now;
     notBefore = notBefore === null ? now + START_AFTER : Math.min(notBefore, now + AGAIN);
     if (since !== null) {
-      if (stop || celebrating) {
+      const slept = now - looked > LOST;
+      looked = now;
+      if (stop || celebrating || slept) {
         interrupt(now);
         return null;
       }
@@ -63,6 +67,7 @@ function createTour({ seen = false } = {}) {
     }
     if (!pending || stop || celebrating || (!asked && (busy || !present || now < notBefore))) return null;
     since = now;
+    looked = now;
     asked = false;
     return at(now);
   }

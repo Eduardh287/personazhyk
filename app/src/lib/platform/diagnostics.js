@@ -16,8 +16,9 @@ const REPORT_ERRORS = 8;
 // How the pet's own lines in error.log begin, see the logError calls; and the tools of the watchers.
 const KINDS = ['cannot save settings', 'event server', 'cannot update server.json', 'cannot listen for Claude events',
   'watcher exited', 'watcher', 'xprop -spy stopped', 'xprop', 'xwininfo', 'hyprctl', 'dbus-send', 'gdbus',
-  'cannot check for FACEIT', 'helpers renderer gone', 'renderer gone', 'settings window', 'tray',
-  'cannot write the cloud plugin', 'cannot start'];
+  'cannot check for FACEIT', 'helpers renderer gone', 'renderer gone', 'settings renderer gone', 'settings window', 'tray',
+  'cannot write the cloud plugin', 'cannot start', 'cannot use the settings file', 'cannot save the copy of the settings',
+  'a step of the pet failed', 'cannot show the news'];
 const CODES = ['EACCES', 'EADDRINUSE', 'EADDRNOTAVAIL', 'EAI_AGAIN', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'EEXIST',
   'EINVAL', 'EISDIR', 'EMFILE', 'ENFILE', 'ENOENT', 'ENOMEM', 'ENOSPC', 'ENOTDIR', 'ENOTFOUND', 'EPERM', 'EPIPE', 'EROFS', 'ETIMEDOUT'];
 const GONE = ['abnormal-exit', 'clean-exit', 'crashed', 'integrity-failure', 'killed', 'launch-failed', 'oom'];
@@ -75,15 +76,23 @@ function windowsName(kernel) {
   return build ? `Windows ${Number(build) >= 22000 ? 11 : 10} (${kernel})` : `Windows ${kernel}`;
 }
 
+const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Either slash, also doubled as in JSON.
+const SLASH = String.raw`(?:\\{1,2}|/)`;
+const PROFILES = new RegExp(String.raw`(?:/home/|/Users/|[A-Za-z]:${SLASH}Users${SLASH})[^/\\\s'":]+`, 'gi');
+
 function redact(text, { home, user } = {}) {
   let out = String(text);
-  if (home && home.length > 1) out = out.split(home).join('~');
-  out = out.replace(/(\/home\/|\/Users\/|[A-Za-z]:\\Users\\)[^/\\\s'":]+/g, '~');
-  if (user && user.length >= 3) out = out.split(user).join('<user>');
+  if (home && home.length > 1) {
+    // Windows paths come in any case, and Node writes them with either slash.
+    const path = home.split(/[\\/]/).map(literal).join(SLASH);
+    out = out.replace(new RegExp(`${path}(?![\\p{L}\\p{N}_])`, 'giu'), '~');
+  }
+  out = out.replace(PROFILES, '~');
+  if (user && user.length >= 3) out = out.replace(new RegExp(literal(user), 'giu'), '<user>');
   else if (user) {
     // A short name is replaced only as a whole word, or half of every line would go with it.
-    const word = user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${word}(?![\\p{L}\\p{N}_])`, 'gu'), '<user>');
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${literal(user)}(?![\\p{L}\\p{N}_])`, 'giu'), '<user>');
   }
   return out;
 }
